@@ -10,6 +10,8 @@
 - Внешний вид проверять глазами: `./test.sh <папка>` кладёт туда `editor-*.png`, `panels-*.png`, `options.png`, `settings-*.png`, `tab-*.png`, `recording.png`, `hover-*.png`. Снимки редактора сняты через `layer.render`, поэтому мозаика на них мягкая, на экране она чёткая. Точное сравнение — `build/live-seen.png` и `build/live-saved.png` после `livetest`.
 - Интерфейс и комментарии в коде на русском.
 
+- Релиз: поднять `VERSION` в `build.sh`, `./build.sh release`, тег `v<версия>`, `gh release create`. Подписывать релиз сертификатом Apple Development нельзя: в нём личная почта. В коммитах служебный адрес GitHub.
+
 ## Устройство
 
 | Файл | За что отвечает |
