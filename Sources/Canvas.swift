@@ -141,6 +141,12 @@ final class Canvas: NSView {
         stateChanged()
     }
 
+    /// Цвет и толщина с прошлого раза.
+    func useLastStyle() {
+        setColor(Toolbar.colors[min(Settings.shared.colorIndex, Toolbar.colors.count - 1)])
+        setLineWidth(Settings.shared.lineWidth)
+    }
+
     func setColor(_ new: NSColor) {
         color = new
         if let selected { sketch.edit { $0[selected].color = new } }

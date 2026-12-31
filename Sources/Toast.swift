@@ -40,7 +40,7 @@ enum Toast {
         }
     }
 
-    private static var panel: NSPanel?
+    private static var panel: FloatingPanel?
     static var frame: CGRect? { panel?.frame }
     private(set) static var text = ""
     static let previewText = "Уведомления будут здесь"
@@ -84,21 +84,12 @@ enum Toast {
         row.spacing = 10
         row.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 18)
         let size = row.fittingSize
-        let p = NSPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
-                        backing: .buffered, defer: false)
-        p.level = .popUpMenu
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.ignoresMouseEvents = true
-        p.hidesOnDeactivate = false
-        p.isReleasedWhenClosed = false
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         row.wantsLayer = true
         row.layer?.backgroundColor = NSColor(white: 0.1, alpha: 0.92).cgColor
         row.layer?.cornerRadius = 12
-        p.contentView = row
         let area = (NSScreen.underMouse ?? NSScreen.screens[0]).visibleFrame
-        p.setFrameOrigin(Settings.shared.toastPlace.origin(size, in: area))
+        let origin = Settings.shared.toastPlace.origin(size, in: area)
+        let p = FloatingPanel(frame: CGRect(origin: origin, size: size), content: row, clickThrough: true)
         p.orderFrontRegardless()
         panel = p
         let life = seconds ?? (detail.isEmpty ? 1.6 : 3)

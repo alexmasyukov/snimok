@@ -75,7 +75,7 @@ enum SelfTest {
         for k in [1.2, 2.0] {
             Settings.shared.panelScale = k
             let view = NSHostingView(rootView: SettingsView())
-            view.frame = CGRect(origin: .zero, size: view.fittingSize)
+            view.frame = CGRect(origin: .zero, size: SettingsView.size)
             let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
             window.contentView = view
             RunLoop.main.run(until: Date() + 0.4)

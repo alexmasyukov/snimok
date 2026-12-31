@@ -121,14 +121,7 @@ final class IconButton: NSButton, Scalable {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func viewDidHide() { super.viewDidHide(); hover.sync() }
-
-    // Возвращается, когда кнопку отпустили или закрылось её меню.
-    override func mouseDown(with event: NSEvent) {
-        hover.isDown = true
-        super.mouseDown(with: event)
-        hover.isDown = false
-        hover.sync()
-    }
+    override func mouseDown(with event: NSEvent) { hover.press { super.mouseDown(with: event) } }
 
     // Иначе высота кнопки зависит от формы значка.
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
@@ -197,15 +190,8 @@ final class Swatch: NSView, Scalable {
         hover.isDown = true
         onClick?()
     }
-    override func mouseUp(with event: NSEvent) {
-        hover.isDown = false
-        hover.sync()
-    }
-    override func viewDidHide() {
-        super.viewDidHide()
-        hover.isDown = false
-        hover.sync()
-    }
+    override func mouseUp(with event: NSEvent) { hover.sync() }
+    override func viewDidHide() { super.viewDidHide(); hover.sync() }
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor(white: 0, alpha: hover.shade).setFill()
@@ -301,12 +287,7 @@ final class CheckRow: NSButton, Scalable {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func viewDidHide() { super.viewDidHide(); hover.sync() }
-    override func mouseDown(with event: NSEvent) {
-        hover.isDown = true
-        super.mouseDown(with: event)
-        hover.isDown = false
-        hover.sync()
-    }
+    override func mouseDown(with event: NSEvent) { hover.press { super.mouseDown(with: event) } }
 
     func resize(_ k: CGFloat) {
         glow.cornerRadius = 5 * k

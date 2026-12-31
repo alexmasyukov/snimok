@@ -13,8 +13,7 @@ final class DocumentWindow: NSObject, NSWindowDelegate {
         self.onClose = onClose
         let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
         canvas = Canvas(image: image, size: size, scale: scale, mode: .document)
-        canvas.setColor(Toolbar.colors[min(Settings.shared.colorIndex, Toolbar.colors.count - 1)])
-        canvas.setLineWidth(Settings.shared.lineWidth)
+        canvas.useLastStyle()
         bar = Toolbar(canvas: canvas, verticalActions: false)
         let barWidth = bar.tools.frame.width + 8 + bar.actions.frame.width
         let screen = NSScreen.underMouse?.visibleFrame.size ?? CGSize(width: 1200, height: 800)

@@ -1,12 +1,8 @@
 import AppKit
 
-final class KeyPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-}
-
 /// Затемнение поверх всех экранов: выбор области и редактор прямо на месте.
 final class Overlay {
-    private var panels: [KeyPanel] = []
+    private var panels: [FloatingPanel] = []
     private var canvases: [Canvas] = []
     private let screens: [NSScreen]
     private var pending: (CanvasCommand, Canvas, NSScreen)?
@@ -19,23 +15,16 @@ final class Overlay {
         self.onCommand = onCommand
         self.screens = screens
         for screen in screens {
-            let panel = KeyPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
-                                 backing: .buffered, defer: false)
-            panel.setFrame(screen.frame, display: false)
+            let panel = FloatingPanel(frame: screen.frame)
             // Чуть ниже меню, чтобы выпадашки открывались поверх.
             panel.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-            panel.hidesOnDeactivate = false
-            panel.isReleasedWhenClosed = false
+            panel.collectionBehavior.insert(.stationary)
             panel.animationBehavior = .none
             panel.hasShadow = false
-            panel.isOpaque = false
             panel.ignoresMouseEvents = false // ловим мышь и там, где окно полностью прозрачное
-            panel.backgroundColor = .clear
             panel.acceptsMouseMovedEvents = true
             let canvas = Canvas(image: nil, size: screen.frame.size, scale: screen.backingScaleFactor, mode: mode, hint: hint)
-            canvas.setColor(Toolbar.colors[min(Settings.shared.colorIndex, Toolbar.colors.count - 1)])
-            canvas.setLineWidth(Settings.shared.lineWidth)
+            canvas.useLastStyle()
             let root = NSView(frame: canvas.frame)
             root.addSubview(canvas)
             panel.contentView = root
@@ -134,20 +123,5 @@ final class Overlay {
         }
         let bar = toolbar(for: canvas)
         bar.place(around: sel, in: canvas.bounds.size)
-    }
-
-    /// Под областью, если не влезает — над ней, иначе внутри снизу. Результат в координатах снизу вверх.
-    static func toolbarOrigin(selection: CGRect, bar: CGSize, screen: CGSize) -> CGPoint {
-        let gap: CGFloat = 10
-        let x = min(max(selection.maxX - bar.width, gap), screen.width - bar.width - gap)
-        let top: CGFloat
-        if selection.maxY + gap + bar.height + gap <= screen.height {
-            top = selection.maxY + gap
-        } else if selection.minY - gap - bar.height >= 34 {
-            top = selection.minY - gap - bar.height
-        } else {
-            top = min(selection.maxY, screen.height) - gap - bar.height - (selection.maxY > screen.height - 90 ? 70 : 0)
-        }
-        return CGPoint(x: x, y: screen.height - top - bar.height)
     }
 }

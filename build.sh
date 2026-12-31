@@ -4,7 +4,8 @@ set -euo pipefail
 cd "${0:A:h}"
 APP="build/Снимок.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 swiftc -O -swift-version 5 -target arm64-apple-macosx15.0 Sources/*.swift -o "$APP/Contents/MacOS/Snimok"
 cat > "$APP/Contents/Info.plist" <<'P'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -12,6 +13,7 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Snimok</string>
 <key>CFBundleIdentifier</key><string>local.snimok</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleName</key><string>Снимок</string>
 <key>CFBundleDisplayName</key><string>Снимок</string>
 <key>CFBundlePackageType</key><string>APPL</string>

@@ -25,12 +25,20 @@ final class Hover: NSObject {
 
     /// Сверяется с настоящим положением мыши: после меню, нажатия или когда панель спряталась.
     func sync() {
+        isDown = false
         guard let window = view.window, !view.isHiddenOrHasHiddenAncestor,
               view.bounds.contains(view.convert(window.mouseLocationOutsideOfEventStream, from: nil)) else {
             isOver = false
             return
         }
         enter()
+    }
+
+    /// `track` возвращается, когда кнопку отпустили или закрылось её меню.
+    func press(_ track: () -> Void) {
+        isDown = true
+        track()
+        sync()
     }
 
     private func enter() {

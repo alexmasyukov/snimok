@@ -5,8 +5,8 @@ final class ScrollCapture {
     private let screen: NSScreen
     private let rect: CGRect // точки от левого верхнего угла экрана
     private let stitcher = Stitcher()
-    private var frame: NSPanel?
-    private var controls: KeyPanel?
+    private var frame: FloatingPanel?
+    private var controls: FloatingPanel?
     private let status = NSTextField(labelWithString: "Прокручивай содержимое вниз")
     private var task: Task<Void, Never>?
     private let onFinish: (CGImage?) -> Void
@@ -75,19 +75,11 @@ final class ScrollCapture {
         let line: CGFloat = 2
         let r = CGRect(x: screen.frame.minX + rect.minX, y: screen.frame.maxY - rect.maxY,
                        width: rect.width, height: rect.height).insetBy(dx: -line, dy: -line)
-        let p = NSPanel(contentRect: r, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        p.level = .popUpMenu
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.ignoresMouseEvents = true
-        p.hidesOnDeactivate = false
-        p.isReleasedWhenClosed = false
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let v = NSView(frame: CGRect(origin: .zero, size: r.size))
         v.wantsLayer = true
         v.layer?.borderColor = NSColor.controlAccentColor.cgColor
         v.layer?.borderWidth = line
-        p.contentView = v
+        let p = FloatingPanel(frame: r, content: v, clickThrough: true)
         p.orderFrontRegardless()
         frame = p
     }
@@ -108,20 +100,26 @@ final class ScrollCapture {
         row.layer?.backgroundColor = NSColor(white: 0.1, alpha: 0.95).cgColor
         row.layer?.cornerRadius = 10
         let size = row.fittingSize
-        let p = KeyPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
-                         backing: .buffered, defer: false)
-        p.level = .popUpMenu
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.hidesOnDeactivate = false
-        p.isReleasedWhenClosed = false
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        p.contentView = row
-        let o = Overlay.toolbarOrigin(selection: rect, bar: size, screen: screen.frame.size)
-        p.setFrameOrigin(CGPoint(x: screen.frame.minX + o.x, y: screen.frame.minY + o.y))
+        let o = Self.controlsOrigin(selection: rect, bar: size, screen: screen.frame.size)
+        let p = FloatingPanel(frame: CGRect(origin: CGPoint(x: screen.frame.minX + o.x, y: screen.frame.minY + o.y), size: size), content: row)
         p.orderFrontRegardless()
         p.makeKey()
         controls = p
+    }
+
+    /// Под областью, если не влезает — над ней, иначе внутри снизу. Результат в координатах снизу вверх.
+    private static func controlsOrigin(selection: CGRect, bar: CGSize, screen: CGSize) -> CGPoint {
+        let gap: CGFloat = 10
+        let x = min(max(selection.maxX - bar.width, gap), screen.width - bar.width - gap)
+        let top: CGFloat
+        if selection.maxY + gap + bar.height + gap <= screen.height {
+            top = selection.maxY + gap
+        } else if selection.minY - gap - bar.height >= 34 {
+            top = selection.minY - gap - bar.height
+        } else {
+            top = min(selection.maxY, screen.height) - gap - bar.height - (selection.maxY > screen.height - 90 ? 70 : 0)
+        }
+        return CGPoint(x: x, y: screen.height - top - bar.height)
     }
 
     @objc private func doneTap() { finish(save: true) }

@@ -1,25 +1,21 @@
 import AppKit
 import os
-import SwiftUI
 import UniformTypeIdentifiers
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
-    private var statusItem: NSStatusItem!
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var tray: Tray?
+    private let settings = SettingsWindow()
     private var overlay: Overlay?
     private var scroll: ScrollCapture?
     private var documents: [DocumentWindow] = []
-    private(set) var settingsWindow: NSWindow?
     /// Без этого macOS усыпляет фоновое приложение, и оно отвечает на хоткей с задержкой.
     private let awake = ProcessInfo.processInfo.beginActivity(
         options: .userInitiatedAllowingIdleSystemSleep, reason: "Ждёт горячие клавиши")
     private let log = Logger(subsystem: "local.snimok", category: "overlay")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "Снимок")
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem.menu = menu
+        Dock.apply()
+        tray = Tray(onAction: { [weak self] in self?.run($0) }, onSettings: { [weak self] in self?.openSettings() })
         HotKeyCenter.shared.handler = { [weak self] in self?.run($0, pressed: $1) }
         HotKeyCenter.shared.registerAll()
         if !HotKeyCenter.shared.failed.isEmpty {
@@ -38,62 +34,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
     }
 
-    // Меню собирается при каждом открытии, чтобы сочетания были свежими.
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        for action in Action.allCases {
-            let item = add(menu, action.title, #selector(menuAction))
-            item.representedObject = action.rawValue
-            item.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil)
-            let title = NSMutableAttributedString(string: action.title)
-            title.append(NSAttributedString(string: "   " + Settings.shared.hotKey(for: action).title,
-                                            attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
-            item.attributedTitle = title
-        }
-        menu.addItem(.separator())
-        add(menu, "Открыть папку со снимками", #selector(openFolder))
-        add(menu, "Настройки…", #selector(openSettings))
-        menu.addItem(.separator())
-        add(menu, "Выйти", #selector(quit))
+    /// Клик по значку в Dock или повторный запуск из Finder.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if let document = documents.last { document.window.comeForward() } else { openSettings() }
+        return false
     }
 
-    @discardableResult
-    private func add(_ menu: NSMenu, _ title: String, _ action: Selector) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-        item.target = self
-        menu.addItem(item)
-        return item
-    }
-
-    @objc private func menuAction(_ item: NSMenuItem) {
-        guard let raw = item.representedObject as? String, let action = Action(rawValue: raw) else { return }
-        run(action)
-    }
-
-    @objc private func openFolder() {
-        let folder = Settings.shared.folder
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(folder)
-    }
-
-    @objc func openSettings() {
-        if settingsWindow == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
-            w.title = "Настройки"
-            w.styleMask = [.titled, .closable]
-            w.isReleasedWhenClosed = false
-            w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-            w.delegate = self
-            w.center()
-            settingsWindow = w
-        }
-        settingsWindow?.comeForward()
-        Toast.isPreviewing = true
-    }
-
-    func windowWillClose(_ notification: Notification) { Toast.isPreviewing = false }
-
-    @objc private func quit() { NSApp.terminate(nil) }
+    @objc func openSettings() { settings.show() }
 
     // MARK: Съёмка
 
@@ -244,15 +191,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if alert.runModal() == .alertFirstButtonReturn {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
         }
-    }
-}
-
-extension NSWindow {
-    /// Показывает окно поверх чужих. Обычной активации macOS может отказать приложению без значка в Dock,
-    /// и тогда окно открывается позади остальных.
-    func comeForward() {
-        NSApp.activate(ignoringOtherApps: true)
-        makeKeyAndOrderFront(nil)
-        orderFrontRegardless()
     }
 }

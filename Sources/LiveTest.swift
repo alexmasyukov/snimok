@@ -32,7 +32,12 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         check("доступ к экрану", CGPreflightScreenCaptureAccess())
         let screen = NSScreen.screens[0]
         try await firstShotAfterLaunch(screen)
+        // Проверки двигают окно настроек, место пользователя возвращается.
+        let frameKey = "NSWindow Frame " + SettingsWindow.frameName, userFrame = UserDefaults.standard.object(forKey: frameKey)
+        try await settingsPlace(frameKey)
         try await settingsComeToFront()
+        try await dockIcon()
+        UserDefaults.standard.set(userFrame, forKey: frameKey)
         let size = CGSize(width: 520, height: 400)
         let window = NSWindow(contentRect: CGRect(x: screen.visibleFrame.midX - 260, y: screen.visibleFrame.midY - 200,
                                                   width: size.width, height: size.height),
@@ -46,7 +51,28 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         window.orderFrontRegardless()
         try await Task.sleep(for: .milliseconds(600))
 
+        try await toasts(screen)
+
         let started = Date()
+        let full = try await Capture.image(of: screen)
+        let scale = screen.backingScaleFactor
+        check("весь экран", full.width == Int(screen.frame.width * scale) && full.height == Int(screen.frame.height * scale),
+              "\(full.width)×\(full.height), \(Int(Date().timeIntervalSince(started) * 1000)) мс")
+
+        let rect = CGRect(x: window.frame.minX, y: screen.frame.maxY - window.frame.maxY, width: size.width, height: size.height)
+        let first = try await Capture.image(of: screen, rect: rect)
+        let text = try await Task.detached { try OCR.recognize(first) }.value
+        check("OCR с экрана", text.contains("Строка 0 проверка Save") && text.contains("Строка 5 проверка Save"),
+              text.replacingOccurrences(of: "\n", with: " | ").prefix(160).description)
+
+        try await stitching(screen, rect: rect, first: first, page: page, in: scroll)
+        try await overlay(screen, rect: rect)
+        window.orderOut(nil)
+    }
+
+    /// Сообщения встают на выбранное место, пример живёт вместе с настройками.
+    @MainActor
+    private func toasts(_ screen: NSScreen) async throws {
         let place = Settings.shared.toastPlace
         let area = (NSScreen.underMouse ?? screen).visibleFrame
         var wrong: [String] = []
@@ -70,18 +96,12 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         check("пример уведомления висит, пока открыты настройки", back && hidden && resumed && Toast.frame == nil)
         Settings.shared.toastPlace = place
         check("уведомление встаёт в каждую из 8 точек", wrong.isEmpty, wrong.joined(separator: ", "))
+    }
 
-        let full = try await Capture.image(of: screen)
-        let scale = screen.backingScaleFactor
-        check("весь экран", full.width == Int(screen.frame.width * scale) && full.height == Int(screen.frame.height * scale),
-              "\(full.width)×\(full.height), \(Int(Date().timeIntervalSince(started) * 1000)) мс")
-
-        let rect = CGRect(x: window.frame.minX, y: screen.frame.maxY - window.frame.maxY, width: size.width, height: size.height)
-        let first = try await Capture.image(of: screen, rect: rect)
-        let text = try await Task.detached { try OCR.recognize(first) }.value
-        check("OCR с экрана", text.contains("Строка 0 проверка Save") && text.contains("Строка 5 проверка Save"),
-              text.replacingOccurrences(of: "\n", with: " | ").prefix(160).description)
-
+    /// Прокрутка своего окна шагами и склейка настоящих кадров.
+    @MainActor
+    private func stitching(_ screen: NSScreen, rect: CGRect, first: CGImage, page: NSView, in scroll: NSScrollView) async throws {
+        let size = rect.size, scale = screen.backingScaleFactor
         let stitcher = Stitcher()
         var y: CGFloat = 0, lost = 0, drift: [String] = []
         if stitcher.add(first) == .lost { lost += 1 }
@@ -100,7 +120,11 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         // Система может не докрутить до самого конца, поэтому сверяемся с её фактическим положением.
         let expected = Int((scroll.contentView.bounds.minY + size.height) * scale)
         check("прокрутка", long?.height == expected && lost == 0 && drift.isEmpty, "высота \(long?.height ?? 0) из \(expected), положение \(scroll.contentView.bounds), потеряно \(lost), расхождения: \(drift)")
-        // Настоящий оверлей: виден сразу, снимок под ним чистый, закрывается по Esc.
+    }
+
+    /// Виден сразу, снимок под ним чистый, закрывается по Esc.
+    @MainActor
+    private func overlay(_ screen: NSScreen, rect: CGRect) async throws {
         let clean = try await Capture.image(of: screen, rect: rect)
         var got: [CanvasCommand] = []
         var canvas: Canvas?
@@ -121,7 +145,7 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         try await compareWithExport(overlay, screen: screen)
         (NSApp.keyWindow?.firstResponder as? Canvas)?.clearSelection()
         let key = NSApp.keyWindow
-        check("оверлей получает клавиатуру", key is KeyPanel && key?.frame == screen.frame)
+        check("оверлей получает клавиатуру", key is FloatingPanel && key?.frame == screen.frame)
         if let key, let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                                windowNumber: key.windowNumber, context: nil, characters: "\u{1b}",
                                                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: UInt16(kVK_Escape)) {
@@ -129,7 +153,6 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         }
         check("Esc доходит до редактора", got == [.cancel] && canvas != nil && canvas?.selection == nil)
         overlay.close()
-        window.orderOut(nil)
     }
 
     /// Список окон получен при запуске, когда своих окон ещё нет. Оверлей всё равно не должен попасть в снимок.
@@ -154,24 +177,66 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         check("первый снимок после запуска без белого слоя", p[i] < 10, "яркость \(p[i]), приложение было в списке: \(known)")
     }
 
+    /// Первый раз по центру, потом там, где оставили.
+    @MainActor
+    private func settingsPlace(_ key: String) async throws {
+        UserDefaults.standard.removeObject(forKey: key)
+        let area = (NSScreen.underMouse ?? NSScreen.screens[0]).visibleFrame
+        let first = SettingsWindow()
+        first.show()
+        try await Task.sleep(for: .milliseconds(300))
+        let f = first.window.frame
+        check("настройки открываются по центру", abs(f.midX - area.midX) <= 1 && abs(f.midY - area.midY) <= 1, "\(f) на \(area)")
+        first.window.setFrameOrigin(CGPoint(x: f.minX - 150, y: f.minY + 20))
+        let moved = first.window.frame
+        first.window.close()
+        first.window.setFrameAutosaveName("")
+        let second = SettingsWindow()
+        second.show()
+        try await Task.sleep(for: .milliseconds(200))
+        check("настройки помнят своё место", second.window.frame == moved, "\(second.window.frame), оставили \(moved)")
+        second.window.close()
+        second.window.setFrameAutosaveName("")
+    }
+
+    /// Значок в Dock появляется и прячется, а окно настроек остаётся впереди.
+    @MainActor
+    private func dockIcon() async throws {
+        let hidden = NSApp.activationPolicy() == .accessory
+        let settings = SettingsWindow()
+        settings.show()
+        try await Task.sleep(for: .milliseconds(200))
+        Dock.apply(hidden: false)
+        try await Task.sleep(for: .milliseconds(400))
+        let shown = NSApp.activationPolicy() == .regular && NSApp.mainMenu?.items.isEmpty == false && settings.window.isKeyWindow
+        Dock.apply(hidden: true)
+        try await Task.sleep(for: .milliseconds(400))
+        check("значок в Dock включается и прячется", hidden && shown && NSApp.activationPolicy() == .accessory
+                && NSApp.mainMenu?.items.isEmpty != false && settings.window.isVisible && settings.window.isKeyWindow,
+              "до \(hidden), со значком \(shown), после: режим \(NSApp.activationPolicy().rawValue), меню \(NSApp.mainMenu?.items.count ?? 0), окно \(settings.window.isKeyWindow)")
+        settings.window.close()
+        settings.window.setFrameAutosaveName("")
+    }
+
     /// Окно настроек каждый раз выходит вперёд, даже если активно другое приложение.
     @MainActor
     private func settingsComeToFront() async throws {
-        let app = AppDelegate()
+        let app = SettingsWindow()
         var result = ""
         for _ in 0..<6 {
             NSApp.deactivate()
             NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
             try await Task.sleep(for: .milliseconds(250))
-            app.openSettings()
+            app.show()
             try await Task.sleep(for: .milliseconds(350))
             let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
             let top = list.first { $0[kCGWindowLayer as String] as? Int == 0 }?[kCGWindowNumber as String] as? Int
-            let w = app.settingsWindow!
+            let w = app.window
             result += top == w.windowNumber ? (w.isKeyWindow ? "+" : "k") : "-"
             if result.count % 2 == 0 { w.close() } // то открываем заново, то поверх уже открытого
         }
-        app.settingsWindow?.close()
+        app.window.close()
+        app.window.setFrameAutosaveName("")
         check("настройки всегда впереди и с клавиатурой", result == "++++++", result)
     }
 
