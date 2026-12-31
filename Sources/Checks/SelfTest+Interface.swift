@@ -8,6 +8,7 @@ extension SelfTest {
         toasts()
         storage()
         hotKeyLayouts()
+        hotKeyRecording()
         recordPanels(out)
         tabs(out)
         panelSample(out)
@@ -98,6 +99,26 @@ extension SelfTest {
         check("выбор раскладки переживает перезапуск", last.hotKeyLayout == .basic && last.hotKey(for: .ocr).title == "F5")
         last.hotKeyLayout = .shiftCommand
         check("переключение ничего не теряет", last.hotKey(for: .area) == own && last.hotKey(for: .ocr).title == "⇧⌘C")
+    }
+
+    /// Новое сочетание записывается, а неподходящее объясняется и не портит прежнее.
+    private static func hotKeyRecording() {
+        let recorder = HotKeyRecorder.shared, settings = Settings.shared, window = NSWindow()
+        func press(_ code: Int, _ flags: NSEvent.ModifierFlags = []) { recorder.take(.key(code, "ы", in: window, flags)) }
+        recorder.start(.area)
+        press(kVK_ANSI_J)
+        let bare = recorder.note
+        press(kVK_ANSI_C, [.command, .shift])
+        check("занятое или голое сочетание не записывается", bare == "Нужно сочетание с ⌘, ⌥ или ⌃" && recorder.recording == .area
+                && recorder.note == "⇧⌘C уже занято: «Распознать текст»" && settings.hotKey(for: .area).title == "⇧⌘X", recorder.note)
+        press(kVK_Escape)
+        let canceled = recorder.recording == nil && settings.hotKey(for: .area).title == "⇧⌘X"
+        recorder.toggle(.area)
+        press(kVK_ANSI_J, [.command, .control])
+        check("новое сочетание записывается, Esc отменяет", canceled && recorder.recording == nil && recorder.note.isEmpty
+                && HotKeyCenter.shared.active[.area]?.title == "⌃⌘J", "\(settings.hotKey(for: .area).title) \(recorder.note)")
+        settings.setHotKey(HotKeyLayout.shiftCommand.hotKey(for: .area), for: .area)
+        HotKeyCenter.shared.unregisterAll()
     }
 
     private static func recordPanels(_ out: URL) {

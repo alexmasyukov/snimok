@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         video.onRecording = { tray.isRecording = $0 }
         HotKeyCenter.shared.handler = { [weak self] in self?.run($0, pressed: $1) }
         HotKeyCenter.shared.registerAll()
-        if !HotKeyCenter.shared.failed.isEmpty {
+        if !HotKeyCenter.shared.refused.isEmpty {
             Toast.error("Часть хоткеев занята, поменяй их в настройках")
         }
         ScreenAccess.request()

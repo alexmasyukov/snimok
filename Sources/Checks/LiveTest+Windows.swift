@@ -58,11 +58,17 @@ extension LiveTest {
                 wrong.append("\(next.title): \(active.values.map(\.title).sorted().joined(separator: " "))")
             }
         }
-        HotKeyCenter.shared.unregisterAll()
         Settings.shared.hotKeyLayout = layout
+        // Пока ждём новое сочетание, старые выключены. Закрытое окно не должно оставить их такими.
+        HotKeyRecorder.shared.start(.area)
+        let off = HotKeyCenter.shared.active.isEmpty
         settings.window.close()
         settings.window.setFrameAutosaveName("")
+        try await Task.sleep(for: .milliseconds(200))
+        let on = HotKeyCenter.shared.active.count == Action.allCases.count && HotKeyRecorder.shared.recording == nil
+        HotKeyCenter.shared.unregisterAll()
         check("выбор раскладки сразу меняет горячие клавиши", wrong.isEmpty, wrong.joined(separator: ", "))
+        check("закрытое окно настроек возвращает горячие клавиши", off && on, "выключились \(off), вернулись \(on)")
     }
 
     /// Значок в Dock появляется и прячется, а окно настроек остаётся впереди.
