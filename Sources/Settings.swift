@@ -33,6 +33,11 @@ final class Settings: ObservableObject {
         get { defaults.integer(forKey: "colorIndex") }
         set { defaults.set(newValue, forKey: "colorIndex") }
     }
+    /// Размер панелей редактора, 1 — исходный.
+    var panelScale: CGFloat {
+        get { defaults.object(forKey: "panelScale") as? CGFloat ?? 1.25 }
+        set { defaults.set(newValue, forKey: "panelScale") }
+    }
     var lineWidth: CGFloat {
         get { defaults.object(forKey: "lineWidth") as? CGFloat ?? 4 }
         set { defaults.set(newValue, forKey: "lineWidth") }

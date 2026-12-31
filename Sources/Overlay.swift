@@ -115,6 +115,7 @@ final class Overlay {
         if let ready = toolbars[key] { return ready }
         let bar = Toolbar(canvas: canvas)
         bar.hide()
+        bar.onResize = { [weak self, unowned canvas] in self?.placeToolbar(for: canvas) }
         canvas.superview.map(bar.add)
         toolbars[key] = bar
         return bar

@@ -5,6 +5,7 @@ final class DocumentWindow: NSObject, NSWindowDelegate {
     let window: NSWindow
     private let canvas: Canvas
     private let bar: Toolbar
+    private let scroll = NSScrollView()
     private let onClose: (DocumentWindow) -> Void
 
     init(image: CGImage, scale: CGFloat, onCommand: @escaping (CanvasCommand, Canvas, DocumentWindow) -> Void,
@@ -25,22 +26,19 @@ final class DocumentWindow: NSObject, NSWindowDelegate {
         super.init()
         window.title = "Скриншот с прокруткой, \(image.width) × \(image.height)"
         window.isReleasedWhenClosed = false
-        window.contentMinSize = CGSize(width: barWidth + 20, height: 240)
         window.delegate = self
         let root = NSView(frame: CGRect(origin: .zero, size: content))
-        let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: content.width, height: content.height - barHeight))
         scroll.autoresizingMask = [.width, .height]
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.backgroundColor = .underPageBackgroundColor
         scroll.documentView = canvas
-        let x = (content.width - barWidth) / 2, y = content.height - bar.tools.frame.height - 8
-        bar.tools.setFrameOrigin(CGPoint(x: x, y: y))
-        bar.actions.setFrameOrigin(CGPoint(x: x + bar.tools.frame.width + 8, y: y))
         for v in [bar.tools, bar.actions, bar.palette] { v.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin] }
         root.addSubview(scroll)
         bar.add(to: root)
         window.contentView = root
+        layoutBars()
+        bar.onResize = { [weak self] in self?.layoutBars() }
         canvas.onStateChange = { [weak bar] in bar?.refresh() }
         canvas.onCommand = { [weak self] in
             guard let self else { return }
@@ -51,6 +49,21 @@ final class DocumentWindow: NSObject, NSWindowDelegate {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(canvas)
+    }
+
+    /// Панели сверху по центру, картинка занимает остальное.
+    private func layoutBars() {
+        guard let size = window.contentView?.bounds.size else { return }
+        let tools = bar.tools.frame.size, width = tools.width + 8 + bar.actions.frame.width
+        window.contentMinSize = CGSize(width: width + 20, height: 240)
+        if size.width < width + 20 {
+            window.setContentSize(CGSize(width: width + 20, height: size.height))
+            return layoutBars()
+        }
+        let x = ((size.width - width) / 2).rounded(), y = size.height - tools.height - 8
+        bar.tools.setFrameOrigin(CGPoint(x: x, y: y))
+        bar.actions.setFrameOrigin(CGPoint(x: x + tools.width + 8, y: y))
+        scroll.frame = CGRect(x: 0, y: 0, width: size.width, height: y - 8)
     }
 
     func windowWillClose(_ notification: Notification) {

@@ -1,44 +1,5 @@
 import AppKit
 
-/// Светлая плашка с кнопками.
-final class Bar: NSView {
-    init(_ views: [NSView], vertical: Bool = false) {
-        super.init(frame: .zero)
-        appearance = NSAppearance(named: .aqua)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor(white: 0.98, alpha: 1).cgColor
-        layer?.cornerRadius = 8
-        layer?.borderWidth = 0.5
-        layer?.borderColor = NSColor(white: 0, alpha: 0.2).cgColor
-        shadow = {
-            let s = NSShadow()
-            s.shadowColor = NSColor(white: 0, alpha: 0.3)
-            s.shadowBlurRadius = 6
-            s.shadowOffset = CGSize(width: 0, height: -1)
-            return s
-        }()
-        let stack = NSStackView(views: views)
-        stack.orientation = vertical ? .vertical : .horizontal
-        stack.spacing = 2
-        stack.edgeInsets = NSEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-        setFrameSize(fittingSize)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    // Клик по плашке мимо кнопки не должен начинать новую область под ней.
-    override func mouseDown(with event: NSEvent) {}
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
 /// Панели редактора: инструменты, действия и выпадашка с цветом и толщиной.
 final class Toolbar: NSObject {
     static let colors: [NSColor] = ([.systemRed, .systemOrange, .systemYellow, .systemGreen, .systemBlue,
@@ -46,52 +7,38 @@ final class Toolbar: NSObject {
         .map { $0.usingColorSpace(.sRGB)! }
     private static let mainTools: [Tool] = [.arrow, .pen, .line, .rect, .ellipse, .text, .pixelate]
     private static let rareTools: [Tool] = [.move, .marker]
-    private static let idle = NSColor(white: 0.12, alpha: 1)
+    static let scales = 0.8...2.0
 
     let tools: Bar
     let actions: Bar
     let palette: Bar
+    /// Панели сменили размер, их пора расставить заново.
+    var onResize: (() -> Void)?
     private unowned let canvas: Canvas
-    private var toolButtons: [NSButton] = []
-    private var swatches: [Swatch] = []
+    private let toolButtons = Toolbar.mainTools.map { IconButton($0.symbol, $0.title, tag: $0.rawValue) }
+    private let swatches = Toolbar.colors.map { Swatch(color: $0, side: 24) }
     private let current: Swatch
-    private let more = Toolbar.button("ellipsis", "Ещё")
-    private var moreSymbol = "ellipsis"
-    private let number = NSTextField(labelWithString: "4")
-    private let undoButton = Toolbar.button("arrow.uturn.backward", "Отменить (⌘Z)")
-    private let slider = NSSlider(value: 4, minValue: 1, maxValue: 20, target: nil, action: nil)
+    private let more = IconButton("ellipsis", "Ещё")
+    private let undoButton = IconButton("arrow.uturn.backward", "Отменить (⌘Z)")
+    private let width = SliderRow("Толщина", tip: "Толщина линии и размер текста (колесо мыши)", range: 1...20)
+    private let size = SliderRow("Панели", tip: "Размер кнопок и панелей", range: Toolbar.scales)
 
     init(canvas: Canvas, verticalActions: Bool = true) {
         self.canvas = canvas
-        toolButtons = Self.mainTools.map {
-            let b = Self.button($0.symbol, $0.title)
-            b.tag = $0.rawValue
-            if $0 == .pixelate { b.image = Self.mosaic }
-            return b
-        }
         current = Swatch(color: canvas.color, side: 28)
-        current.toolTip = "Цвет и толщина"
-        tools = Bar(toolButtons + [current, more, Self.divider(), undoButton])
+        current.toolTip = "Цвет, толщина и размер панелей"
+        tools = Bar(toolButtons + [current, more, Divider(), undoButton])
 
-        let ocr = Self.button("text.viewfinder", "Распознать текст")
-        let copy = Self.button("doc.on.doc", "Копировать (⌘C)")
-        let save = Self.button("square.and.arrow.down", "Сохранить (⌘S)")
-        let close = Self.button("xmark", "Закрыть (Esc)")
+        let ocr = IconButton("text.viewfinder", "Распознать текст")
+        let copy = IconButton("doc.on.doc", "Копировать (⌘C)")
+        let save = IconButton("square.and.arrow.down", "Сохранить (⌘S)")
+        let close = IconButton("xmark", "Закрыть (Esc)")
         actions = Bar([ocr, copy, save, close], vertical: verticalActions)
 
-        swatches = Self.colors.map { Swatch(color: $0, side: 24) }
-        let custom = Self.button("paintpalette", "Другой цвет")
+        let custom = IconButton("paintpalette", "Другой цвет")
         let row = NSStackView(views: swatches + [custom])
         row.spacing = 1
-        slider.controlSize = .small
-        slider.toolTip = "Толщина линии и размер текста (колесо мыши)"
-        slider.widthAnchor.constraint(equalToConstant: 190).isActive = true
-        number.font = .monospacedDigitSystemFont(ofSize: 12, weight: .bold)
-        number.alignment = .right
-        number.widthAnchor.constraint(equalToConstant: 20).isActive = true
-        let widthRow = NSStackView(views: [slider, number])
-        widthRow.spacing = 6
-        palette = Bar([row, widthRow], vertical: true)
+        palette = Bar([row, width, size], vertical: true)
         super.init()
 
         palette.isHidden = true
@@ -103,8 +50,10 @@ final class Toolbar: NSObject {
         wire(save, #selector(saveTap))
         wire(close, #selector(closeTap))
         wire(custom, #selector(customColor))
-        slider.target = self
-        slider.action = #selector(changeWidth)
+        width.slider.target = self
+        width.slider.action = #selector(changeWidth)
+        size.slider.target = self
+        size.slider.action = #selector(changeSize)
         current.onClick = { [weak self] in self?.togglePalette() }
         for (i, s) in swatches.enumerated() {
             s.onClick = { [weak self] in
@@ -114,6 +63,8 @@ final class Toolbar: NSObject {
             }
         }
         canvas.onMouseDown = { [weak self] in self?.palette.isHidden = true }
+        [tools, actions, palette].forEach { $0.resize(Settings.shared.panelScale) }
+        showScale()
         refresh()
     }
 
@@ -122,25 +73,38 @@ final class Toolbar: NSObject {
     func hide() { [tools, actions, palette].forEach { $0.isHidden = true } }
 
     func refresh() {
-        for b in toolButtons { mark(b, on: b.tag == canvas.tool.rawValue) }
+        for b in toolButtons { b.isOn = b.tag == canvas.tool.rawValue }
         // Редкий инструмент виден на кнопке «Ещё», пока он выбран.
         let rare = canvas.tool != .move && Self.rareTools.contains(canvas.tool)
-        let symbol = rare ? canvas.tool.symbol : "ellipsis"
-        if symbol != moreSymbol {
-            moreSymbol = symbol
-            more.image = Self.image(symbol, "Ещё")
-        }
-        mark(more, on: rare)
+        more.symbol = rare ? canvas.tool.symbol : "ellipsis"
+        more.isOn = rare
         current.color = canvas.color
         for s in swatches { s.isOn = s.color == canvas.color }
         undoButton.isEnabled = canvas.canUndo
-        slider.doubleValue = canvas.lineWidth
-        number.stringValue = "\(Int(canvas.lineWidth.rounded()))"
+        width.show(canvas.lineWidth, "\(Int(canvas.lineWidth.rounded()))")
     }
 
-    private func mark(_ b: NSButton, on: Bool) {
-        b.contentTintColor = on ? .controlAccentColor : Self.idle
-        b.layer?.backgroundColor = on ? NSColor.controlAccentColor.withAlphaComponent(0.15).cgColor : nil
+    // MARK: Размер
+
+    /// Сама выпадашка меняется только в конце, иначе ползунок уезжал бы из-под мыши.
+    func setScale(_ k: CGFloat, finished: Bool) {
+        let k = (min(max(k, Self.scales.lowerBound), Self.scales.upperBound) * 20).rounded() / 20
+        let changed = k != Settings.shared.panelScale
+        Settings.shared.panelScale = k
+        showScale()
+        if changed { [tools, actions].forEach { $0.resize(k) } }
+        if finished { palette.resize(k) }
+        if changed || finished { onResize?() }
+    }
+
+    private func showScale() {
+        let k = Settings.shared.panelScale
+        size.show(k, "\(Int((k * 100).rounded()))%")
+    }
+
+    @objc private func changeSize() {
+        setScale(size.slider.doubleValue, finished: NSApp.currentEvent?.type != .leftMouseDragged
+            && NSApp.currentEvent?.type != .leftMouseDown)
     }
 
     // MARK: Расположение
@@ -154,7 +118,7 @@ final class Toolbar: NSObject {
                             label: label, screen: screen)
         tools.setFrameOrigin(CGPoint(x: f.tools.minX, y: screen.height - f.tools.maxY))
         actions.setFrameOrigin(CGPoint(x: f.actions.minX, y: screen.height - f.actions.maxY))
-        if !palette.isHidden { placePalette() }
+        if !palette.isHidden, NSApp.currentEvent?.type != .leftMouseDragged { placePalette() }
     }
 
     static func frames(selection s: CGRect, tools t: CGSize, actions a: CGSize, label: CGRect,
@@ -204,51 +168,6 @@ final class Toolbar: NSObject {
         b.action = action
     }
 
-    private static func image(_ symbol: String, _ tip: String) -> NSImage {
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip) ?? NSImage()
-        return image.withSymbolConfiguration(.init(pointSize: 15, weight: .bold)) ?? image
-    }
-
-    /// Мозаика из клеток разной плотности, как замыленная картинка. В SF Symbols похожего значка нет.
-    private static let mosaic: NSImage = {
-        let cells: [[CGFloat]] = [[1, 0.35, 0.75, 0.15], [0.25, 0.85, 0.4, 1], [0.7, 0.15, 1, 0.45], [0.35, 1, 0.25, 0.8]]
-        let image = NSImage(size: CGSize(width: 18, height: 18), flipped: false) { rect in
-            NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 3, yRadius: 3).addClip()
-            for (y, row) in cells.enumerated() {
-                for (x, alpha) in row.enumerated() {
-                    NSColor(white: 0, alpha: alpha).setFill()
-                    CGRect(x: 1 + x * 4, y: 1 + y * 4, width: 4, height: 4).fill()
-                }
-            }
-            return true
-        }
-        image.isTemplate = true
-        image.accessibilityDescription = Tool.pixelate.title
-        return image
-    }()
-
-    private static func button(_ symbol: String, _ tip: String) -> NSButton {
-        let b = NSButton(image: image(symbol, tip), target: nil, action: nil)
-        b.isBordered = false
-        b.toolTip = tip
-        b.refusesFirstResponder = true
-        b.wantsLayer = true
-        b.layer?.cornerRadius = 5
-        b.contentTintColor = idle
-        b.widthAnchor.constraint(equalToConstant: 28).isActive = true
-        b.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        return b
-    }
-
-    private static func divider() -> NSView {
-        let v = NSView()
-        v.wantsLayer = true
-        v.layer?.backgroundColor = NSColor(white: 0, alpha: 0.15).cgColor
-        v.widthAnchor.constraint(equalToConstant: 1).isActive = true
-        v.heightAnchor.constraint(equalToConstant: 18).isActive = true
-        return v
-    }
-
     /// Повторный клик по выбранному инструменту возвращает к перемещению.
     @objc private func pickTool(_ b: NSButton) {
         let tool = Tool(rawValue: b.tag)!
@@ -280,7 +199,7 @@ final class Toolbar: NSObject {
     }
 
     @objc private func menuTool(_ item: NSMenuItem) { canvas.setTool(Tool(rawValue: item.tag)!) }
-    @objc private func changeWidth() { canvas.setLineWidth(slider.doubleValue) }
+    @objc private func changeWidth() { canvas.setLineWidth(width.slider.doubleValue) }
     @objc private func undoTap() { canvas.undo() }
     @objc private func redoTap() { canvas.redo() }
     @objc private func ocrTap() { canvas.onCommand?(.ocr) }
@@ -307,39 +226,5 @@ final class Toolbar: NSObject {
         guard NSColorPanel.sharedColorPanelExists else { return }
         NSColorPanel.shared.setTarget(nil)
         NSColorPanel.shared.orderOut(nil)
-    }
-}
-
-private final class Swatch: NSView {
-    var color: NSColor { didSet { if color != oldValue { needsDisplay = true } } }
-    var onClick: (() -> Void)?
-    var isOn = false { didSet { if isOn != oldValue { needsDisplay = true } } }
-
-    init(color: NSColor, side: CGFloat) {
-        self.color = color
-        super.init(frame: .zero)
-        widthAnchor.constraint(equalToConstant: side).isActive = true
-        heightAnchor.constraint(equalToConstant: side).isActive = true
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { onClick?() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let inset = (bounds.width - 15) / 2
-        let dot = NSBezierPath(ovalIn: bounds.insetBy(dx: inset, dy: inset))
-        color.setFill()
-        dot.fill()
-        NSColor(white: 0, alpha: 0.3).setStroke()
-        dot.lineWidth = 1
-        dot.stroke()
-        if isOn {
-            let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2))
-            NSColor.controlAccentColor.setStroke()
-            ring.lineWidth = 2
-            ring.stroke()
-        }
     }
 }

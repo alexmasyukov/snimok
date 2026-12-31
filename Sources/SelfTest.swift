@@ -63,7 +63,12 @@ enum SelfTest {
 
     private static func editor(_ out: URL) {
         let savedWidth = Settings.shared.lineWidth
-        defer { Settings.shared.lineWidth = savedWidth }
+        let savedScale = UserDefaults.standard.object(forKey: "panelScale")
+        UserDefaults.standard.removeObject(forKey: "panelScale")
+        defer {
+            Settings.shared.lineWidth = savedWidth
+            UserDefaults.standard.set(savedScale, forKey: "panelScale")
+        }
         let size = CGSize(width: 1100, height: 700)
         let image = picture(size, scale: 2) {
             for i in 0..<24 { write("Строка \(i): пример содержимого экрана, секрет 4815162342", 60, 20 + CGFloat(i) * 27, size: 16) }
@@ -199,7 +204,7 @@ enum SelfTest {
         menu.performActionForItem(at: menu.items.firstIndex { $0.tag == Tool.marker.rawValue }!)
         check("маркер выбирается в «Ещё»", canvas.tool == .marker)
         // Клик по образцу цвета открывает выпадашку, клик по холсту закрывает.
-        bar.tools.subviews[0].subviews.first { $0.toolTip == "Цвет и толщина" }?
+        bar.tools.subviews[0].subviews.first { $0.toolTip == "Цвет, толщина и размер панелей" }?
             .mouseDown(with: event(.leftMouseDown, 0, 0))
         check("выпадашка цвета открылась", !bar.palette.isHidden && root.bounds.contains(bar.palette.frame))
         shoot("editor-palette.png")
@@ -224,6 +229,22 @@ enum SelfTest {
         check("выпадашка закрылась", bar.palette.isHidden)
 
         // Панели при любой области остаются на экране и не лезут друг на друга.
+        bar.onResize = { bar.place(around: canvas.selection!, in: size) }
+        var widths: [CGFloat] = []
+        for k in [0.8, 1.0, 2.0] as [CGFloat] {
+            canvas.setTool(.arrow)
+            bar.setScale(k, finished: true)
+            bar.palette.isHidden = false
+            bar.place(around: canvas.selection!, in: size)
+            widths.append(bar.tools.frame.width)
+            let all = [bar.tools, bar.actions, bar.palette].map(\.frame)
+            check("панели \(Int(k * 100))% на экране", all.allSatisfy(root.bounds.contains) && Settings.shared.panelScale == k
+                    && Toolbar(canvas: canvas).tools.frame.size == bar.tools.frame.size, "\(all.map(\.size))")
+            shoot("panels-\(Int(k * 100)).png")
+        }
+        check("размер кнопок меняется", widths[0] < widths[1] && widths[2] > widths[1] * 1.9)
+        bar.palette.isHidden = true
+
         var bad: [CGRect] = []
         let screen = CGSize(width: 1728, height: 1117), full = CGRect(origin: .zero, size: screen)
         for x in stride(from: 0, to: 1728, by: 96) { for y in stride(from: 0, to: 1117, by: 60) {
