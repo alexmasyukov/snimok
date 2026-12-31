@@ -16,11 +16,7 @@ final class Canvas: NSView {
 
     /// Появляется чуть позже самого холста: до этого сквозь него виден живой экран.
     var image: CGImage? {
-        didSet {
-            mosaic = image.map { Mosaic(image: $0, scale: imageScale) }
-            stage.show(image)
-            showSketch()
-        }
+        didSet { showImage() }
     }
 
     var onCommand: ((CanvasCommand) -> Void)?
@@ -69,9 +65,7 @@ final class Canvas: NSView {
         brush.isHidden = true
         [stage, label, self.hint, brush].forEach(addSubview)
         if mode == .document { selection = bounds }
-        mosaic = image.map { Mosaic(image: $0, scale: scale) }
-        stage.show(image)
-        stage.markBox(nil)
+        showImage()
         showSelection()
         addTrackingArea(NSTrackingArea(
             rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
@@ -85,6 +79,12 @@ final class Canvas: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     // MARK: Показ
+
+    private func showImage() {
+        mosaic = image.map { Mosaic(image: $0, scale: imageScale) }
+        stage.show(image)
+        showSketch()
+    }
 
     func showSelection() {
         let editing = mode == .edit && !isSelecting

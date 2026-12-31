@@ -15,7 +15,7 @@ enum Output {
         func side(_ v: Int) -> Int { max(1, Int((CGFloat(v) * target / scale).rounded())) }
         guard let ctx = CGContext.bitmap(side(image.width), side(image.height), image.drawableSpace) else { return image }
         ctx.interpolationQuality = .high
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
+        ctx.draw(image, in: ctx.bounds)
         return ctx.makeImage() ?? image
     }
 

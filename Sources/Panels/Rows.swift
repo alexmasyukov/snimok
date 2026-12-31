@@ -2,13 +2,13 @@ import AppKit
 
 /// Черта между кнопками.
 final class Divider: NSView, Scalable {
-    private var size: ScalableSize!
+    private lazy var size = ScalableSize(self, 1, 18)
 
     init() {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor(white: 0, alpha: 0.15).cgColor
-        size = ScalableSize(self, 1, 18)
+        resize(1)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -20,7 +20,7 @@ final class Divider: NSView, Scalable {
 final class SliderRow: NSStackView, Scalable {
     private let name: NSTextField
     private let number = NSTextField(labelWithString: "")
-    private var sizes: [ScalableSize] = []
+    private let sizes: [ScalableSize]
     private let onChange: (Double) -> Void
     let slider: NSSlider
 
@@ -28,13 +28,13 @@ final class SliderRow: NSStackView, Scalable {
         self.onChange = onChange
         name = NSTextField(labelWithString: title)
         slider = NSSlider(value: range.lowerBound, minValue: range.lowerBound, maxValue: range.upperBound, target: nil, action: nil)
+        sizes = [ScalableSize(name, 60), ScalableSize(slider, 112), ScalableSize(number, 40)]
         super.init(frame: .zero)
         slider.toolTip = tip
         slider.target = self
         slider.action = #selector(change)
         number.alignment = .right
         [name, slider, number].forEach(addArrangedSubview)
-        sizes = [ScalableSize(name, 60), ScalableSize(slider, 112), ScalableSize(number, 40)]
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -56,39 +56,29 @@ final class SliderRow: NSStackView, Scalable {
 }
 
 /// Строка выпадашки с галочкой.
-final class CheckRow: NSButton, Scalable {
-    private(set) var hover: Hover!
+final class CheckRow: HoverButton, Scalable {
     private let glow = CALayer()
     private let onChange: (Bool) -> Void
 
     init(_ title: String, tip: String, onChange: @escaping (Bool) -> Void) {
         self.onChange = onChange
-        super.init(frame: .zero)
+        super.init(tip: tip)
         setButtonType(.switch)
         self.title = title
-        toolTip = tip
-        refusesFirstResponder = true
-        target = self
-        action = #selector(change)
-        wantsLayer = true
         layer?.addSublayer(glow)
-        hover = Hover(self) { [weak self] in
-            guard let self else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            glow.frame = bounds.insetBy(dx: -5, dy: -3)
-            glow.backgroundColor = NSColor(white: 0, alpha: hover.shade).cgColor
-            CATransaction.commit()
-        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    @objc private func change() { onChange(state == .on) }
+    override func click() { onChange(state == .on) }
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func viewDidHide() { super.viewDidHide(); hover.sync() }
-    override func mouseDown(with event: NSEvent) { hover.press { super.mouseDown(with: event) } }
+    override func paint() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glow.frame = bounds.insetBy(dx: -5, dy: -3)
+        glow.backgroundColor = NSColor(white: 0, alpha: hover.shade).cgColor
+        CATransaction.commit()
+    }
 
     func resize(_ k: CGFloat) {
         glow.cornerRadius = 5 * k

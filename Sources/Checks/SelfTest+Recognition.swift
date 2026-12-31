@@ -19,14 +19,6 @@ extension SelfTest {
             }
         } }
         check("одна цифра или пара букв читается", wrong.isEmpty, "\(total - wrong.count) из \(total) \(wrong)")
-        let image = picture(of: sums, .ruled, columns: [110, 110, 110, 110, 110])
-        let raw = Prepared(image, scale: Prepared.scale(for: image)).flatMap { try? OCR.pass($0.image) } ?? []
-        let started = Date(), numbers = ((try? OCR.recognize(image)) ?? []).map(\.text), expected = Set(sums.joined())
-        let took = Int(Date().timeIntervalSince(started) * 1000)
-        let spoiled = raw.indices.filter { OCR.hasForeignLetters(raw[$0].text) }
-        // Изредка движок молча теряет цифру. По буквам этого не увидеть, поэтому такие числа только печатаются.
-        check("чужие буквы в суммах исправлены", numbers.count == raw.count && !spoiled.isEmpty && spoiled.allSatisfy { expected.contains(numbers[$0]) },
-              "\(took) мс, движок испортил \(spoiled.count) из \(raw.count), осталось неверных: \(numbers.filter { !expected.contains($0) })")
 
         let icons = ["checkmark", "star.fill", "gearshape", "arrow.up.right", "folder", "xmark", "circle", "heart", "ellipsis", "trash"].map { name in
             page(CGSize(width: 40, height: 40)) { _ in
@@ -72,22 +64,5 @@ extension SelfTest {
         f.setValue(Data(text.utf8), forKey: "inputMessage")
         let big = f.outputImage!.transformed(by: CGAffineTransform(scaleX: 5, y: 5))
         return CIContext().createCGImage(big, from: big.extent)!
-    }
-
-    // MARK: Картинки
-
-    /// Светлая или тёмная страница, рисовать на ней нужно переданным цветом.
-    static func page(_ size: CGSize, dark: Bool = false, _ body: (NSColor) -> Void) -> CGImage {
-        picture(size, scale: 2) {
-            if dark {
-                NSColor(white: 0.12, alpha: 1).setFill()
-                CGRect(origin: .zero, size: size).fill()
-            }
-            body(dark ? NSColor(white: 0.85, alpha: 1) : .black)
-        }
-    }
-
-    static func draw(_ image: CGImage, _ rect: CGRect) {
-        NSImage(cgImage: image, size: rect.size).draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 }

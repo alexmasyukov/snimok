@@ -15,6 +15,9 @@ enum Capture {
         /// Все, кроме этих. Своё меню и сообщения тоже прячутся.
         case hiding(Set<CGWindowID>)
         case hidden
+
+        /// Чтобы вернуть в кадр остальные свои окна, в списке должны быть и они.
+        fileprivate var needsSelf: Bool { if case .hiding = self { true } else { false } }
     }
 
     /// Список экранов и окон запрашивается заранее: в момент нажатия это лишнее ожидание.
@@ -28,9 +31,7 @@ enum Capture {
     /// Снимок экрана или его части. `rect` — в точках, от левого верхнего угла экрана.
     static func image(of screen: NSScreen, rect: CGRect? = nil, own: OwnWindows = .visible) async throws -> CGImage {
         if let ready, isFresh(ready, for: own), let image = try? await shoot(screen, rect, ready, own) { return image }
-        var needsSelf = false
-        if case .hiding = own { needsSelf = true }
-        return try await shoot(screen, rect, try await list(withSelf: needsSelf), own)
+        return try await shoot(screen, rect, try await list(withSelf: own.needsSelf), own)
     }
 
     /// Экран без окон приложения, и нынешних, и будущих. Нужно, чтобы хоть одно уже было показано.

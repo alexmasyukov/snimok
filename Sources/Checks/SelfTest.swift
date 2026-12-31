@@ -10,10 +10,13 @@ enum SelfTest {
         ("editor", { out in
             editor(out)
             interface(out)
+            settings(out)
         }),
         ("scroll", stitching),
         ("ocr", { _ in
-            recognition()
+            engineFailures()
+            plainText()
+            foreignLetters()
             shortText()
             codes()
         }),
@@ -43,21 +46,5 @@ enum SelfTest {
         }
         done.wait()
         return result!
-    }
-
-    /// Белая картинка, на которой можно рисовать в точках от левого верхнего угла.
-    static func picture(_ size: CGSize, scale: CGFloat, _ draw: () -> Void) -> CGImage {
-        let ctx = CGContext.bitmap(Int(size.width * scale), Int(size.height * scale))!
-        ctx.drawFlipped(scale: scale) {
-            NSColor.white.setFill()
-            CGRect(origin: .zero, size: size).fill()
-            draw()
-        }
-        return ctx.makeImage()!
-    }
-
-    static func write(_ s: String, _ x: CGFloat, _ y: CGFloat, size: CGFloat = 13, color: NSColor = .black) {
-        (s as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: [
-            .font: NSFont.systemFont(ofSize: size), .foregroundColor: color])
     }
 }

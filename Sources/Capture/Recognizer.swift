@@ -1,6 +1,4 @@
-import CoreGraphics
-import CoreText
-import Foundation
+import AppKit
 
 /// Что нашлось в выделенной области.
 enum Recognition: Equatable {
@@ -34,19 +32,18 @@ enum Recognizer {
         do {
             _ = try OCR.recognize(sample)
             _ = try Codes.find(in: sample)
-            OCR.log.notice("OCR ready in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
+            TextEngine.log.notice("OCR ready in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
         } catch {
-            OCR.log.error("warm-up failed: \(String(describing: error), privacy: .public)")
+            TextEngine.log.error("warm-up failed: \(String(describing: error), privacy: .public)")
         }
     }
 
     private static func sample() -> CGImage? {
         guard let ctx = CGContext.bitmap(400, 100) else { return nil }
-        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
-        ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 100))
-        let font = [kCTFontAttributeName as NSAttributedString.Key: CTFontCreateWithName("Helvetica" as CFString, 30, nil)]
-        ctx.textPosition = CGPoint(x: 30, y: 40)
-        CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: "Проверка Test 123", attributes: font)), ctx)
+        ctx.fill()
+        ctx.withAppKit {
+            ("Проверка Test 123" as NSString).draw(at: CGPoint(x: 30, y: 32), withAttributes: [.font: NSFont.systemFont(ofSize: 30)])
+        }
         return ctx.makeImage()
     }
 }

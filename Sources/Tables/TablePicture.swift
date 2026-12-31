@@ -13,8 +13,7 @@ struct TablePicture {
         scale = min(wanted ?? (shortest < 400 ? 3 : (shortest < 1200 ? 2 : 1)), 8000 / CGFloat(longest))
         let w = CGFloat(source.width) * scale, h = CGFloat(source.height) * scale
         guard let ctx = CGContext.bitmap(Int(w + pad * 2), Int(h + pad * 2)), let paper = Self.paper(of: source) else { return nil }
-        ctx.setFillColor(paper)
-        ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
+        ctx.fill(with: paper)
         ctx.interpolationQuality = .high
         ctx.draw(source, in: CGRect(x: pad, y: pad, width: w, height: h))
         guard let image = ctx.makeImage() else { return nil }
@@ -26,7 +25,7 @@ struct TablePicture {
         let w = CGFloat(image.width), h = CGFloat(image.height)
         let place = CGRect(x: (box.minX * w - Self.pad) / scale, y: ((1 - box.maxY) * h - Self.pad) / scale,
                            width: box.width * w / scale, height: box.height * h / scale)
-        return source.cropping(to: place.integral.intersection(CGRect(x: 0, y: 0, width: source.width, height: source.height)))
+        return source.cropping(to: place.integral.intersection(source.bounds))
     }
 
     /// Самый частый цвет по краю, с округлением: рамка таблицы реже фона.

@@ -12,15 +12,7 @@ struct FrameSignature: Equatable {
 
     init?(_ image: CGImage) {
         let w = image.width, h = image.height, columns = Self.columns
-        guard w >= columns, h > 0 else { return nil }
-        var gray = [UInt8](repeating: 0, count: w * h)
-        let drawn = gray.withUnsafeMutableBytes { buffer -> Bool in
-            guard let ctx = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
-                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return true
-        }
-        guard drawn else { return nil }
+        guard w >= columns, h > 0, let gray = image.grayPixels else { return nil }
         height = h
         values = [UInt8](unsafeUninitializedCapacity: h * columns) { out, count in
             for y in 0..<h {

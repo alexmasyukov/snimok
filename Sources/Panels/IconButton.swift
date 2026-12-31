@@ -1,33 +1,25 @@
 import AppKit
 
 /// Кнопка панели со значком.
-final class IconButton: NSButton, Scalable {
+final class IconButton: HoverButton, Scalable {
     private static let idle = NSColor(white: 0.12, alpha: 1)
     private let onClick: () -> Void
-    private var side: ScalableSize!
+    private lazy var side = ScalableSize(self, 28, 28)
     private var k: CGFloat = 1
 
     var symbol: String { didSet { if symbol != oldValue { updateImage() } } }
     var isOn = false { didSet { paint() } }
     override var isEnabled: Bool { didSet { paint() } }
-    private(set) var hover: Hover!
 
     init(_ symbol: String, _ tip: String, onClick: @escaping () -> Void = {}) {
         self.symbol = symbol
         self.onClick = onClick
-        super.init(frame: .zero)
-        target = self
-        action = #selector(click)
+        super.init(tip: tip)
         title = ""
         imagePosition = .imageOnly
         isBordered = false
-        toolTip = tip
-        refusesFirstResponder = true
-        wantsLayer = true
-        contentTintColor = Self.idle
-        side = ScalableSize(self, 28, 28)
-        hover = Hover(self) { [weak self] in self?.paint() }
-        updateImage()
+        paint()
+        resize(1)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -36,18 +28,14 @@ final class IconButton: NSButton, Scalable {
         self.init(tool.symbol, tool.title, onClick: onClick)
     }
 
-    @objc private func click() { onClick() }
+    override func click() { onClick() }
 
-    private func paint() {
+    override func paint() {
         contentTintColor = isOn ? .controlAccentColor : Self.idle
-        let shade = isEnabled ? hover?.shade ?? 0 : 0
+        let shade = isEnabled ? hover.shade : 0
         layer?.backgroundColor = isOn ? NSColor.controlAccentColor.withAlphaComponent(0.15 + shade).cgColor
             : NSColor(white: 0, alpha: shade).cgColor
     }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func viewDidHide() { super.viewDidHide(); hover.sync() }
-    override func mouseDown(with event: NSEvent) { hover.press { super.mouseDown(with: event) } }
 
     // Иначе высота кнопки зависит от формы значка.
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }

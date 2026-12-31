@@ -24,6 +24,18 @@ final class LiveTest: NSObject, NSApplicationDelegate {
     }
 
     func log(_ line: String) { lines.append(line) }
+    /// Файл или папка рядом с отчётом.
+    func beside(_ name: String) -> URL { report.deletingLastPathComponent().appendingPathComponent(name) }
+
+    /// Окно без рамки, которое снимают. Показывает его сама проверка.
+    func plainWindow(_ frame: CGRect, level: NSWindow.Level, color: NSColor = .white) -> NSWindow {
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.level = level
+        window.backgroundColor = color
+        return window
+    }
+
     func check(_ name: String, _ ok: Bool, _ info: String = "") { log((ok ? "ok    " : "FAIL  ") + name + "  " + info) }
 
     static func run(_ test: LiveTest) async throws { try await test.everything() }
@@ -42,11 +54,7 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         try await toasts()
 
         let size = CGSize(width: 520, height: 400)
-        let window = NSWindow(contentRect: CGRect(x: screen.visibleFrame.midX - 260, y: screen.visibleFrame.midY - 200,
-                                                  width: size.width, height: size.height),
-                              styleMask: .borderless, backing: .buffered, defer: false)
-        window.level = .floating
-        window.isReleasedWhenClosed = false
+        let window = plainWindow(CGRect(origin: CGPoint(x: screen.visibleFrame.midX - 260, y: screen.visibleFrame.midY - 200), size: size), level: .floating)
         let scroll = NSScrollView(frame: CGRect(origin: .zero, size: size))
         let page = Page(frame: CGRect(x: 0, y: 0, width: size.width, height: 1600))
         scroll.documentView = page
@@ -69,7 +77,7 @@ final class LiveTest: NSObject, NSApplicationDelegate {
 
     /// Файл пишется в фоне, а главный поток свободен сразу.
     private func saving(_ image: CGImage) async {
-        let folder = report.deletingLastPathComponent().appendingPathComponent("live-saved")
+        let folder = beside("live-saved")
         defer { try? FileManager.default.removeItem(at: folder) }
         Settings.shared.folder = folder
         let started = Date()

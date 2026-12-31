@@ -123,7 +123,7 @@ final class Overlay {
 
     func close() {
         pending = nil
-        Toolbar.closeColorPanel()
+        CustomColor.close()
         panes.forEach { $0.panel.orderOut(nil) }
         panes = []
         NSCursor.arrow.set()

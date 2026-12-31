@@ -36,6 +36,17 @@ enum Toast {
         }
     }
 
+    /// Обычно распознавание мгновенное. Если затянулось, значит, система готовит модель: говорит, чего ждать.
+    static func whileSlow<T: Sendable>(_ title: String, _ work: () async throws -> T) async rethrows -> T {
+        let notice = Task {
+            try await Task.sleep(for: .seconds(1))
+            show(title, detail: "Первый раз после установки или обновления это может занять минуту-полторы. Результат сам попадёт в буфер.",
+                 symbol: "hourglass", seconds: 120)
+        }
+        defer { notice.cancel() }
+        return try await work()
+    }
+
     private static func content(_ title: String, _ detail: String, _ symbol: String) -> NSView {
         let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         icon.contentTintColor = .white

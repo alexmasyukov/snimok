@@ -15,7 +15,7 @@ extension Canvas {
     /// Точка мыши в пределах холста, выровненная по пикселям: слои остаются чёткими.
     private func point(_ event: NSEvent) -> CGPoint {
         let p = convert(event.locationInWindow, from: nil)
-        func snap(_ v: CGFloat, _ limit: CGFloat) -> CGFloat { (min(max(v, 0), limit) * imageScale).rounded() / imageScale }
+        func snap(_ v: CGFloat, _ limit: CGFloat) -> CGFloat { (v.clamped(to: 0...limit) * imageScale).rounded() / imageScale }
         return CGPoint(x: snap(p.x, bounds.width), y: snap(p.y, bounds.height))
     }
 

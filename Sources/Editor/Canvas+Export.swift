@@ -7,7 +7,7 @@ extension Canvas {
         finishText()
         guard let mosaic, let selection, let crop = croppedBase(),
               let ctx = CGContext.bitmap(crop.width, crop.height, crop.drawableSpace) else { return nil }
-        ctx.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+        ctx.draw(crop, in: ctx.bounds)
         let corner = pixelRect(selection).origin
         ctx.drawFlipped(scale: imageScale) {
             ctx.translateBy(x: -corner.x / imageScale, y: -corner.y / imageScale)

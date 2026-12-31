@@ -5,17 +5,11 @@ import AppKit
 enum TextFlow {
     static func copyText(from image: CGImage) {
         Task {
-            let notice = Task {
-                try await Task.sleep(for: .seconds(1))
-                Toast.show("Распознаю…", detail: "Первый раз после установки или обновления это может занять минуту-полторы. Результат сам попадёт в буфер.",
-                           symbol: "hourglass", seconds: 120)
-            }
-            let result = await Task.detached(priority: .userInitiated) { Result { try Recognizer.recognize(image) } }.value
-            notice.cancel()
-            switch result {
-            case .success(let found): copy(found)
-            case .failure(let error): Toast.error("Текст не распознан", error)
-            }
+            do {
+                copy(try await Toast.whileSlow("Распознаю…") {
+                    try await Task.detached(priority: .userInitiated) { try Recognizer.recognize(image) }.value
+                })
+            } catch { Toast.error("Текст не распознан", error) }
         }
     }
 

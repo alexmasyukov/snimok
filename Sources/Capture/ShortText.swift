@@ -14,7 +14,7 @@ enum ShortText {
     /// движок уверен полностью, в значках обычно наполовину.
     static func read(_ image: CGImage) throws -> String {
         guard let ink = Ink(image)?.cropped(), let line = line(ink) else { return "" }
-        guard let found = try OCR.pass(line).first(where: { $0.text.hasPrefix(label) && $0.confidence > 0.9 }) else { return "" }
+        guard let found = try TextEngine.lines(in: line).first(where: { $0.text.hasPrefix(label) && $0.confidence > 0.9 }) else { return "" }
         let text = found.text.dropFirst(label.count).trimmingCharacters(in: .whitespaces)
         guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return "" }
         // Знак перед числом движок отрывает: «- 5» — это «-5».
@@ -28,14 +28,10 @@ enum ShortText {
         let start = cap + (label + " " as NSString).size(withAttributes: text).width
         let size = CGSize(width: CGFloat(image.width) * cap / CGFloat(image.height), height: cap)
         guard let ctx = CGContext.bitmap(Int(start + size.width + cap), Int(height)) else { return nil }
-        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
-        ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
+        ctx.fill()
         ctx.interpolationQuality = .high
         let base = (height - cap) / 2
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-        (label as NSString).draw(at: CGPoint(x: cap, y: base + font.descender), withAttributes: text)
-        NSGraphicsContext.restoreGraphicsState()
+        ctx.withAppKit { (label as NSString).draw(at: CGPoint(x: cap, y: base + font.descender), withAttributes: text) }
         ctx.draw(image, in: CGRect(origin: CGPoint(x: start, y: base), size: size))
         return ctx.makeImage()
     }

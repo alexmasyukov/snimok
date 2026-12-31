@@ -154,40 +154,46 @@ final class Stage: NSView {
 
     private func update(_ layer: CALayer, _ a: Annotation, old: Annotation?, mosaic: Mosaic?) {
         switch a.tool {
-        case .text:
-            let frame = a.bounds
-            // При перетаскивании картинка с текстом та же, меняется только место.
-            if old?.text != a.text || old?.width != a.width || old?.color != a.color {
-                layer.contents = picture(of: a, size: frame.size)
-            }
-            layer.frame = frame
-        case .pixelate:
-            layer.masksToBounds = true
-            layer.frame = a.box
-            layer.bounds = a.box
-            guard let tile = mosaic?.tile(block: Annotation.pixelBlock(width: a.width)) else { return }
-            let content = layer.sublayers?.first ?? {
-                let l = CALayer()
-                add(l, to: layer)
-                l.magnificationFilter = .nearest
-                return l
-            }()
-            if old?.width != a.width || content.contents == nil { content.contents = tile.image }
-            content.frame = CGRect(origin: .zero, size: tile.size)
-        default:
-            guard let shape = layer as? CAShapeLayer else { return }
-            shape.path = a.path
-            if a.isFilled {
-                shape.fillColor = a.color.cgColor
-            } else {
-                shape.fillColor = nil
-                shape.strokeColor = a.color.cgColor
-                shape.lineWidth = a.strokeWidth
-                shape.lineCap = .round
-                shape.lineJoin = a.lineJoin == .miter ? .miter : .round
-                shape.opacity = a.tool == .marker ? Float(Annotation.markerOpacity) : 1
-            }
+        case .text: updateText(layer, a, old: old)
+        case .pixelate: updateMosaic(layer, a, old: old, mosaic)
+        default: (layer as? CAShapeLayer).map { updateShape($0, a) }
         }
+    }
+
+    private func updateText(_ layer: CALayer, _ a: Annotation, old: Annotation?) {
+        let frame = a.bounds
+        // При перетаскивании картинка с текстом та же, меняется только место.
+        if old?.text != a.text || old?.width != a.width || old?.color != a.color {
+            layer.contents = picture(of: a, size: frame.size)
+        }
+        layer.frame = frame
+    }
+
+    /// Окошко в замыленную копию снимка.
+    private func updateMosaic(_ layer: CALayer, _ a: Annotation, old: Annotation?, _ mosaic: Mosaic?) {
+        layer.masksToBounds = true
+        layer.frame = a.box
+        layer.bounds = a.box
+        guard let tile = mosaic?.tile(block: Annotation.pixelBlock(width: a.width)) else { return }
+        let content = layer.sublayers?.first ?? {
+            let l = CALayer()
+            add(l, to: layer)
+            l.magnificationFilter = .nearest
+            return l
+        }()
+        if old?.width != a.width || content.contents == nil { content.contents = tile.image }
+        content.frame = CGRect(origin: .zero, size: tile.size)
+    }
+
+    private func updateShape(_ shape: CAShapeLayer, _ a: Annotation) {
+        shape.path = a.path
+        shape.fillColor = a.isFilled ? a.color.cgColor : nil
+        guard !a.isFilled else { return }
+        shape.strokeColor = a.color.cgColor
+        shape.lineWidth = a.strokeWidth
+        shape.lineCap = .round
+        shape.lineJoin = a.lineJoin == .miter ? .miter : .round
+        shape.opacity = a.tool == .marker ? Float(Annotation.markerOpacity) : 1
     }
 
     private func picture(of a: Annotation, size: CGSize) -> CGImage? {

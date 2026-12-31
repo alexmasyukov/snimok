@@ -9,10 +9,7 @@ extension LiveTest {
         let known = Capture.knowsSelf
         // Чёрное окно выше обычных, чтобы съёмка не посчитала список устаревшим из-за него.
         let rect = CGRect(x: screen.frame.midX - 100, y: screen.frame.midY - 100, width: 200, height: 200)
-        let black = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
-        black.isReleasedWhenClosed = false
-        black.level = .statusBar
-        black.backgroundColor = .black
+        let black = plainWindow(rect, level: .statusBar, color: .black)
         black.orderFrontRegardless()
         let overlay = Overlay(screens: [screen], mode: .edit, hint: "") { _, _, _ in }
         CATransaction.flush()
@@ -105,7 +102,7 @@ extension LiveTest {
         check("экран совпадает с файлом", canvas.annotations.count == 8 && off < 0.002,
               String(format: "фигур %d, отличается %.5f", canvas.annotations.count, off))
         for (name, image) in [("seen", seen), ("saved", saved)] {
-            image.write(to: report.deletingLastPathComponent().appendingPathComponent("live-\(name).png"), scale: s)
+            image.write(to: beside("live-\(name).png"), scale: s)
         }
     }
 

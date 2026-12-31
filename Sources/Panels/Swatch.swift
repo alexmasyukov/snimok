@@ -3,18 +3,20 @@ import AppKit
 /// Кружок цвета.
 final class Swatch: NSView, Scalable {
     private let onClick: () -> Void
-    private var side: ScalableSize!
+    private let length: CGFloat
+    private lazy var side = ScalableSize(self, length, length)
     private var k: CGFloat = 1
     var color: NSColor { didSet { if color != oldValue { needsDisplay = true } } }
     var isOn = false { didSet { if isOn != oldValue { needsDisplay = true } } }
-    private(set) var hover: Hover!
+    private(set) lazy var hover = Hover(self) { [weak self] in self?.needsDisplay = true }
 
     init(color: NSColor, side length: CGFloat, onClick: @escaping () -> Void = {}) {
         self.color = color
         self.onClick = onClick
+        self.length = length
         super.init(frame: .zero)
-        side = ScalableSize(self, length, length)
-        hover = Hover(self) { [weak self] in self?.needsDisplay = true }
+        _ = hover // зона слежения нужна сразу
+        resize(1)
     }
 
     required init?(coder: NSCoder) { fatalError() }

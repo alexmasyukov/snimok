@@ -66,7 +66,3 @@ final class Settings: ObservableObject {
         FileManager.default.urls(for: folder, in: .userDomainMask)[0]
     }
 }
-
-extension Comparable {
-    func clamped(to range: ClosedRange<Self>) -> Self { min(max(self, range.lowerBound), range.upperBound) }
-}

@@ -80,7 +80,7 @@ final class DocumentWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        Toolbar.closeColorPanel()
+        CustomColor.close()
         Self.opened.removeAll { $0 === self }
     }
 }

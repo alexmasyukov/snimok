@@ -61,12 +61,8 @@ extension LiveTest {
         let code = SelfTest.code("CIQRCodeGenerator", "https://example.com/снимок")
         for (action, image, size, toast) in [(Action.table, table, CGSize(width: table.width / 2, height: table.height / 2), "Таблица распознана"),
                                              (.ocr, code, CGSize(width: 160, height: 160), "QR-код распознан")] {
-            let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: screen.frame.midX - 200, y: screen.frame.midY - 100), size: size),
-                                  styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.level = .statusBar
+            let window = plainWindow(CGRect(origin: CGPoint(x: screen.frame.midX - 200, y: screen.frame.midY - 100), size: size), level: .statusBar)
             window.contentView = NSImageView(image: NSImage(cgImage: image, size: size))
-            window.backgroundColor = .white
             window.orderFrontRegardless()
             try await Task.sleep(for: .milliseconds(200))
             flow.start(action, pressed: Date())

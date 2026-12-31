@@ -17,8 +17,7 @@ struct Prepared {
         scale = max(min(requested, 8000 / longest), 0.1)
         let w = CGFloat(source.width) * scale, h = CGFloat(source.height) * scale
         guard let ctx = CGContext.bitmap(Int(w + pad * 2), Int(h + pad * 2)) else { return nil }
-        ctx.setFillColor(Self.background(of: source))
-        ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
+        ctx.fill(with: Self.background(of: source))
         ctx.interpolationQuality = .high
         ctx.draw(source, in: CGRect(x: pad, y: pad, width: w, height: h))
         guard let image = ctx.makeImage() else { return nil }

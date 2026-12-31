@@ -23,6 +23,16 @@ extension LiveTest {
         second.window.setFrameAutosaveName("")
     }
 
+    /// Своё окно настроек: место пользователя оно не запоминает.
+    private func withSettings(_ body: (SettingsWindow) async throws -> Void) async throws {
+        let settings = SettingsWindow()
+        settings.show()
+        try await Task.sleep(for: .milliseconds(200))
+        try await body(settings)
+        settings.window.close()
+        settings.window.setFrameAutosaveName("")
+    }
+
     /// Окно настроек каждый раз выходит вперёд, даже если активно другое приложение.
     func settingsComeToFront() async throws {
         let app = SettingsWindow()
@@ -46,47 +56,41 @@ extension LiveTest {
 
     /// Выбор раскладки в открытом окне настроек сразу меняет горячие клавиши.
     func hotKeyLayouts() async throws {
-        let layout = Settings.shared.hotKeyLayout, settings = SettingsWindow()
-        settings.show()
-        try await Task.sleep(for: .milliseconds(200))
-        var wrong: [String] = []
-        for next in [HotKeyLayout.basic, .shiftCommand] {
-            Settings.shared.hotKeyLayout = next
-            try await Task.sleep(for: .milliseconds(200))
-            let active = HotKeyCenter.shared.active
-            if !Action.allCases.allSatisfy({ active[$0] == next.hotKey(for: $0) }) {
-                wrong.append("\(next.title): \(active.values.map(\.title).sorted().joined(separator: " "))")
+        let center = HotKeyCenter.shared, recorder = HotKeyRecorder.shared, layout = Settings.shared.hotKeyLayout
+        var wrong: [String] = [], isOff = false
+        try await withSettings { _ in
+            for next in [HotKeyLayout.basic, .shiftCommand] {
+                Settings.shared.hotKeyLayout = next
+                try await Task.sleep(for: .milliseconds(200))
+                if !Action.allCases.allSatisfy({ center.active[$0] == next.hotKey(for: $0) }) {
+                    wrong.append("\(next.title): \(center.active.values.map(\.title).sorted().joined(separator: " "))")
+                }
             }
+            Settings.shared.hotKeyLayout = layout
+            // Пока ждём новое сочетание, старые выключены. Закрытое окно не должно оставить их такими.
+            recorder.start(.area)
+            isOff = center.active.isEmpty
         }
-        Settings.shared.hotKeyLayout = layout
-        // Пока ждём новое сочетание, старые выключены. Закрытое окно не должно оставить их такими.
-        HotKeyRecorder.shared.start(.area)
-        let off = HotKeyCenter.shared.active.isEmpty
-        settings.window.close()
-        settings.window.setFrameAutosaveName("")
         try await Task.sleep(for: .milliseconds(200))
-        let on = HotKeyCenter.shared.active.count == Action.allCases.count && HotKeyRecorder.shared.recording == nil
-        HotKeyCenter.shared.unregisterAll()
+        let isBack = center.active.count == Action.allCases.count && recorder.recording == nil
+        center.unregisterAll()
         check("выбор раскладки сразу меняет горячие клавиши", wrong.isEmpty, wrong.joined(separator: ", "))
-        check("закрытое окно настроек возвращает горячие клавиши", off && on, "выключились \(off), вернулись \(on)")
+        check("закрытое окно настроек возвращает горячие клавиши", isOff && isBack, "выключились \(isOff), вернулись \(isBack)")
     }
 
     /// Значок в Dock появляется и прячется, а окно настроек остаётся впереди.
     func dockIcon() async throws {
         let hidden = NSApp.activationPolicy() == .accessory
-        let settings = SettingsWindow()
-        settings.show()
-        try await Task.sleep(for: .milliseconds(200))
-        Dock.apply(hidden: false)
-        try await Task.sleep(for: .milliseconds(400))
-        let shown = NSApp.activationPolicy() == .regular && NSApp.mainMenu?.items.isEmpty == false && settings.window.isKeyWindow
-        Dock.apply(hidden: true)
-        try await Task.sleep(for: .milliseconds(400))
-        check("значок в Dock включается и прячется", hidden && shown && NSApp.activationPolicy() == .accessory
-                && NSApp.mainMenu?.items.isEmpty != false && settings.window.isVisible && settings.window.isKeyWindow,
-              "до \(hidden), со значком \(shown), после: режим \(NSApp.activationPolicy().rawValue), меню \(NSApp.mainMenu?.items.count ?? 0), окно \(settings.window.isKeyWindow)")
-        settings.window.close()
-        settings.window.setFrameAutosaveName("")
+        try await withSettings { settings in
+            Dock.apply(hidden: false)
+            try await Task.sleep(for: .milliseconds(400))
+            let shown = NSApp.activationPolicy() == .regular && NSApp.mainMenu?.items.isEmpty == false && settings.window.isKeyWindow
+            Dock.apply(hidden: true)
+            try await Task.sleep(for: .milliseconds(400))
+            check("значок в Dock включается и прячется", hidden && shown && NSApp.activationPolicy() == .accessory
+                    && NSApp.mainMenu?.items.isEmpty != false && settings.window.isVisible && settings.window.isKeyWindow,
+                  "до \(hidden), со значком \(shown), после: режим \(NSApp.activationPolicy().rawValue), меню \(NSApp.mainMenu?.items.count ?? 0), окно \(settings.window.isKeyWindow)")
+        }
     }
 
     /// Сообщения встают на выбранное место, пример живёт вместе с настройками.

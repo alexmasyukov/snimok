@@ -4,9 +4,10 @@ import Carbon.HIToolbox
 
 /// Настоящая запись экрана. Файлы удаляются сразу после проверки.
 extension LiveTest {
+    private var folder: URL { beside("live-video") }
+
     private func record(_ screen: NSScreen, _ rect: CGRect?, _ options: VideoOptions, seconds: Double) async throws -> URL {
         var recorder: Recorder?
-        let folder = report.deletingLastPathComponent().appendingPathComponent("live-video")
         return try await withCheckedThrowingContinuation { done in
             recorder = Recorder(screen: screen, area: rect, options: options, folder: folder) { result, _ in
                 done.resume(with: result)
@@ -46,11 +47,7 @@ extension LiveTest {
     func video(_ screen: NSScreen) async throws {
         let rect = CGRect(x: screen.frame.midX - 200, y: screen.frame.height / 2 - 150, width: 400, height: 300)
         // Своё яркое окно поверх области: в видео его быть не должно.
-        let own = NSWindow(contentRect: CGRect(x: rect.minX, y: screen.frame.maxY - rect.maxY, width: 400, height: 300),
-                           styleMask: .borderless, backing: .buffered, defer: false)
-        own.isReleasedWhenClosed = false
-        own.level = .floating
-        own.backgroundColor = .magenta
+        let own = plainWindow(screen.global(rect), level: .floating, color: .magenta)
         own.orderFrontRegardless()
         let home = NSEvent.mouseLocation, top = NSScreen.screens[0].frame.height
         CGWarpMouseCursorPosition(CGPoint(x: screen.frame.midX, y: top - screen.frame.midY))
@@ -58,7 +55,7 @@ extension LiveTest {
         defer {
             CGWarpMouseCursorPosition(CGPoint(x: home.x, y: top - home.y))
             own.orderOut(nil)
-            try? FileManager.default.removeItem(at: report.deletingLastPathComponent().appendingPathComponent("live-video"))
+            try? FileManager.default.removeItem(at: folder)
         }
         try await prompts(screen, rect)
         let plain = try await Capture.image(of: screen, rect: rect, own: .hidden)
@@ -100,7 +97,6 @@ extension LiveTest {
 
     /// Хоткеи записи и выход из приложения посреди неё.
     func videoFlow(_ screen: NSScreen) async throws {
-        let folder = report.deletingLastPathComponent().appendingPathComponent("live-video")
         defer { try? FileManager.default.removeItem(at: folder) }
         Settings.shared.videoFolder = folder
         var log: [Bool] = []
