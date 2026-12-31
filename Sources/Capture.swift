@@ -67,6 +67,24 @@ enum Capture {
 }
 
 enum Output {
+    /// Сколько пикселей готовой картинки приходится на точку экрана.
+    static func scale(for screen: CGFloat) -> CGFloat { Settings.shared.downscaleRetina ? min(1, screen) : screen }
+
+    /// Готовит картинку к копированию или сохранению: при включённой настройке убирает удвоение Retina.
+    static func finalize(_ image: CGImage, scale: CGFloat) -> (image: CGImage, scale: CGFloat) {
+        let target = self.scale(for: scale)
+        guard target < scale else { return (image, scale) }
+        let k = target / scale
+        let w = max(1, Int((CGFloat(image.width) * k).rounded())), h = max(1, Int((CGFloat(image.height) * k).rounded()))
+        let space = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil }
+            ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return (image, scale) }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage().map { ($0, target) } ?? (image, scale)
+    }
+
     static func copy(_ image: CGImage, scale: CGFloat) {
         let board = NSPasteboard.general
         board.clearContents()

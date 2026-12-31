@@ -33,7 +33,7 @@ final class DocumentWindow: NSObject, NSWindowDelegate {
         scroll.hasHorizontalScroller = true
         scroll.backgroundColor = .underPageBackgroundColor
         scroll.documentView = canvas
-        for v in [bar.tools, bar.actions, bar.palette] { v.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin] }
+        for v in bar.all { v.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin] }
         root.addSubview(scroll)
         bar.add(to: root)
         window.contentView = root

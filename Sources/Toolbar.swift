@@ -1,6 +1,6 @@
 import AppKit
 
-/// Панели редактора: инструменты, действия и выпадашка с цветом и толщиной.
+/// Панели редактора: инструменты, действия и две выпадашки — цвет с толщиной и настройки.
 final class Toolbar: NSObject {
     static let colors: [NSColor] = ([.systemRed, .systemOrange, .systemYellow, .systemGreen, .systemBlue,
                                      .systemPurple, .black, .white] as [NSColor])
@@ -12,6 +12,8 @@ final class Toolbar: NSObject {
     let tools: Bar
     let actions: Bar
     let palette: Bar
+    let options: Bar
+    var all: [Bar] { [tools, actions, palette, options] }
     /// Панели сменили размер, их пора расставить заново.
     var onResize: (() -> Void)?
     private unowned let canvas: Canvas
@@ -19,6 +21,9 @@ final class Toolbar: NSObject {
     private let swatches = Toolbar.colors.map { Swatch(color: $0, side: 24) }
     private let current: Swatch
     private let more = IconButton("ellipsis", "Ещё")
+    private let gear = IconButton("gearshape.fill", "Настройки")
+    private let retina = CheckRow("Масштабировать для Retina",
+                                  tip: "Картинка получается того же размера, что на экране: пикселей по ширине и высоте вдвое меньше")
     private let undoButton = IconButton("arrow.uturn.backward", "Отменить (⌘Z)")
     private let width = SliderRow("Толщина", tip: "Толщина линии и размер текста (колесо мыши)", range: 1...20)
     private let size = SliderRow("Панели", tip: "Размер кнопок и панелей", range: Toolbar.scales)
@@ -26,8 +31,8 @@ final class Toolbar: NSObject {
     init(canvas: Canvas, verticalActions: Bool = true) {
         self.canvas = canvas
         current = Swatch(color: canvas.color, side: 28)
-        current.toolTip = "Цвет, толщина и размер панелей"
-        tools = Bar(toolButtons + [current, more, Divider(), undoButton])
+        current.toolTip = "Цвет и толщина"
+        tools = Bar(toolButtons + [current, more, Divider(), undoButton, gear])
 
         let ocr = IconButton("text.viewfinder", "Распознать текст")
         let copy = IconButton("doc.on.doc", "Копировать (⌘C)")
@@ -38,12 +43,15 @@ final class Toolbar: NSObject {
         let custom = IconButton("paintpalette", "Другой цвет")
         let row = NSStackView(views: swatches + [custom])
         row.spacing = 1
-        palette = Bar([row, width, size], vertical: true)
+        palette = Bar([row, width], dropdown: true)
+        options = Bar([size, retina], dropdown: true)
         super.init()
 
-        palette.isHidden = true
+        hideDropdowns()
         toolButtons.forEach { wire($0, #selector(pickTool)) }
         wire(more, #selector(showMore))
+        wire(gear, #selector(toggleOptions))
+        wire(retina, #selector(changeRetina))
         wire(undoButton, #selector(undoTap))
         wire(ocr, #selector(ocrTap))
         wire(copy, #selector(copyTap))
@@ -54,23 +62,29 @@ final class Toolbar: NSObject {
         width.slider.action = #selector(changeWidth)
         size.slider.target = self
         size.slider.action = #selector(changeSize)
-        current.onClick = { [weak self] in self?.togglePalette() }
+        current.onClick = { [weak self] in self.map { $0.toggle($0.palette) } }
         for (i, s) in swatches.enumerated() {
             s.onClick = { [weak self] in
                 Settings.shared.colorIndex = i
                 self?.canvas.setColor(Self.colors[i])
-                self?.palette.isHidden = true
+                self?.hideDropdowns()
             }
         }
-        canvas.onMouseDown = { [weak self] in self?.palette.isHidden = true }
-        [tools, actions, palette].forEach { $0.resize(Settings.shared.panelScale) }
+        canvas.onMouseDown = { [weak self] in self?.hideDropdowns() }
+        all.forEach { $0.resize(Settings.shared.panelScale) }
         showScale()
         refresh()
     }
 
-    func add(to root: NSView) { [tools, actions, palette].forEach(root.addSubview) }
+    func add(to root: NSView) { all.forEach(root.addSubview) }
 
-    func hide() { [tools, actions, palette].forEach { $0.isHidden = true } }
+    func hide() { all.forEach { $0.isHidden = true } }
+
+    func hideDropdowns() {
+        palette.isHidden = true
+        options.isHidden = true
+        gear.isOn = false
+    }
 
     func refresh() {
         for b in toolButtons { b.isOn = b.tag == canvas.tool.rawValue }
@@ -81,6 +95,7 @@ final class Toolbar: NSObject {
         current.color = canvas.color
         for s in swatches { s.isOn = s.color == canvas.color }
         undoButton.isEnabled = canvas.canUndo
+        retina.state = Settings.shared.downscaleRetina ? .on : .off
         width.show(canvas.lineWidth, "\(Int(canvas.lineWidth.rounded()))")
     }
 
@@ -92,8 +107,8 @@ final class Toolbar: NSObject {
         let changed = k != Settings.shared.panelScale
         Settings.shared.panelScale = k
         showScale()
-        if changed { [tools, actions].forEach { $0.resize(k) } }
-        if finished { palette.resize(k) }
+        if changed { [tools, actions, palette].forEach { $0.resize(k) } }
+        if finished { options.resize(k) }
         if changed || finished { onResize?() }
     }
 
@@ -118,7 +133,7 @@ final class Toolbar: NSObject {
                             label: label, screen: screen)
         tools.setFrameOrigin(CGPoint(x: f.tools.minX, y: screen.height - f.tools.maxY))
         actions.setFrameOrigin(CGPoint(x: f.actions.minX, y: screen.height - f.actions.maxY))
-        if !palette.isHidden, NSApp.currentEvent?.type != .leftMouseDragged { placePalette() }
+        if NSApp.currentEvent?.type != .leftMouseDragged { placeDropdowns() }
     }
 
     static func frames(selection s: CGRect, tools t: CGSize, actions a: CGSize, label: CGRect,
@@ -146,19 +161,32 @@ final class Toolbar: NSObject {
             ?? options.first { safe.contains($0) && !$0.intersects(bar) } ?? options[3])
     }
 
-    private func togglePalette() {
-        palette.isHidden.toggle()
-        if !palette.isHidden { placePalette() }
+    /// Открыта всегда только одна выпадашка.
+    func toggle(_ dropdown: Bar) {
+        let open = dropdown.isHidden
+        hideDropdowns()
+        guard open else { return }
+        dropdown.isHidden = false
+        gear.isOn = dropdown === options
+        placeDropdowns()
     }
 
-    private func placePalette() {
+    private func placeDropdowns() {
         guard let root = tools.superview else { return }
-        let anchor = current.convert(current.bounds, to: root)
-        let size = palette.frame.size
-        let below = tools.frame.minY - 6 - size.height
-        palette.setFrameOrigin(CGPoint(
-            x: min(max(anchor.midX - size.width / 2, 8), root.bounds.width - size.width - 8),
-            y: below >= 8 ? below : tools.frame.maxY + 6))
+        for (dropdown, button) in [(palette, current), (options, gear)] as [(Bar, NSView)] where !dropdown.isHidden {
+            let anchor = button.convert(button.bounds, to: root), size = dropdown.frame.size
+            let below = tools.frame.minY - 6 - size.height
+            dropdown.setFrameOrigin(CGPoint(
+                x: min(max(anchor.midX - size.width / 2, 8), root.bounds.width - size.width - 8),
+                y: below >= 8 ? below : tools.frame.maxY + 6))
+        }
+    }
+
+    @objc private func toggleOptions() { toggle(options) }
+
+    @objc private func changeRetina() {
+        Settings.shared.downscaleRetina = retina.state == .on
+        canvas.updateLabel()
     }
 
     // MARK: Кнопки
@@ -194,7 +222,7 @@ final class Toolbar: NSObject {
     }
 
     @objc private func showMore() {
-        palette.isHidden = true
+        hideDropdowns()
         moreMenu().popUp(positioning: nil, at: CGPoint(x: 0, y: more.isFlipped ? more.bounds.maxY + 6 : -6), in: more)
     }
 
@@ -209,7 +237,7 @@ final class Toolbar: NSObject {
     @objc private func closeTap() { canvas.onCommand?(.cancel) }
 
     @objc private func customColor() {
-        palette.isHidden = true
+        hideDropdowns()
         let panel = NSColorPanel.shared
         panel.hidesOnDeactivate = false
         panel.showsAlpha = false

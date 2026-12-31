@@ -101,12 +101,16 @@ final class Canvas: NSView {
         hint.isHidden = selection != nil || hint.text.isEmpty
         label.isHidden = selection == nil || mode == .document
         if let r = selection, !label.isHidden {
-            label.text = "\(Int((r.width * imageScale).rounded())) × \(Int((r.height * imageScale).rounded()))"
+            // Показываем размер будущей картинки, а он зависит от настройки Retina.
+            let s = Output.scale(for: imageScale)
+            label.text = "\(Int((r.width * s).rounded())) × \(Int((r.height * s).rounded()))"
             let y = r.minY - label.frame.height - 8
             label.setFrameOrigin(CGPoint(x: min(max(r.minX, 4), bounds.maxX - label.frame.width - 4), y: y < 4 ? r.minY + 8 : y))
         }
         onSelectionChange?()
     }
+
+    func updateLabel() { showSelection() }
 
     func showSketch() {
         stage.sync(draft.map { sketch.items + [$0] } ?? sketch.items, mosaic: mosaic)

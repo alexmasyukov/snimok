@@ -179,7 +179,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }, onClose: { [weak self] doc in self?.documents.removeAll { $0 === doc } }))
     }
 
-    private func output(_ command: CanvasCommand, _ image: CGImage, _ scale: CGFloat) {
+    private func output(_ command: CanvasCommand, _ original: CGImage, _ originalScale: CGFloat) {
+        let (image, scale) = Output.finalize(original, scale: originalScale)
         do {
             if command == .copy {
                 Output.copy(image, scale: scale)

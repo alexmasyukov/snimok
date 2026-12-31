@@ -7,9 +7,12 @@ final class Settings: ObservableObject {
     private let defaults = UserDefaults.standard
 
     @Published var folder: URL { didSet { defaults.set(folder.path, forKey: "folder") } }
+    /// Сохранять картинку размером как на экране, а не в полном разрешении Retina.
+    @Published var downscaleRetina: Bool { didSet { defaults.set(downscaleRetina, forKey: "downscaleRetina") } }
     @Published private var hotKeys: [Action: HotKey] = [:]
 
     private init() {
+        downscaleRetina = defaults.bool(forKey: "downscaleRetina")
         folder = defaults.string(forKey: "folder").map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Screenshots")
@@ -69,6 +72,8 @@ struct SettingsView: View {
                     Button(settings.folder.lastPathComponent) { chooseFolder() }
                         .help(settings.folder.path)
                 }
+                Toggle("Масштабировать для Retina", isOn: $settings.downscaleRetina)
+                    .help("Картинка получается того же размера, что на экране: пикселей по ширине и высоте вдвое меньше")
             }
             Section {
                 Toggle("Запускать при входе в систему", isOn: $launchAtLogin)
@@ -84,7 +89,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440, height: 400)
+        .frame(width: 440, height: 440)
         .onDisappear { stop() }
     }
 

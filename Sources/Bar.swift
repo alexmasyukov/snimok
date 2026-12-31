@@ -8,8 +8,11 @@ protocol Scalable: NSView {
 /// Светлая плашка с кнопками.
 final class Bar: NSView, Scalable {
     private let stack: NSStackView
+    private let isDropdown: Bool
 
-    init(_ views: [NSView], vertical: Bool = false) {
+    /// `dropdown` — выпадашка: строки прижаты влево, поля просторнее.
+    init(_ views: [NSView], vertical: Bool = false, dropdown: Bool = false) {
+        isDropdown = dropdown
         stack = NSStackView(views: views)
         super.init(frame: .zero)
         appearance = NSAppearance(named: .aqua)
@@ -24,7 +27,8 @@ final class Bar: NSView, Scalable {
             s.shadowOffset = CGSize(width: 0, height: -1)
             return s
         }()
-        stack.orientation = vertical ? .vertical : .horizontal
+        stack.orientation = vertical || dropdown ? .vertical : .horizontal
+        if dropdown { stack.alignment = .leading }
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -45,11 +49,13 @@ final class Bar: NSView, Scalable {
             }
         }
         apply(stack.arrangedSubviews)
-        let pad = (3 * k).rounded()
-        stack.spacing = (2 * k).rounded()
+        let pad = ((isDropdown ? 10 : 3) * k).rounded()
+        stack.spacing = ((isDropdown ? 8 : 2) * k).rounded()
         stack.edgeInsets = NSEdgeInsets(top: pad, left: pad, bottom: pad, right: pad)
         layer?.cornerRadius = 8 * k
-        setFrameSize(fittingSize)
+        // Правое поле NSStackView не гарантирует, поэтому ширину выпадашки считаем по самой длинной строке.
+        let row = isDropdown ? (stack.arrangedSubviews.map(\.fittingSize.width).max() ?? 0) + pad * 2 : 0
+        setFrameSize(CGSize(width: max(fittingSize.width, ceil(row)), height: fittingSize.height))
         layoutSubtreeIfNeeded()
     }
 
@@ -107,6 +113,9 @@ final class IconButton: NSButton, Scalable {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    // Иначе высота кнопки зависит от формы значка.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
 
     func resize(_ k: CGFloat) {
         self.k = k
@@ -230,5 +239,25 @@ final class SliderRow: NSStackView, Scalable {
         slider.controlSize = k < 1.4 ? .small : .regular
         name.font = .systemFont(ofSize: 12 * k, weight: .medium)
         number.font = .monospacedDigitSystemFont(ofSize: 12 * k, weight: .bold)
+    }
+}
+
+/// Строка выпадашки с галочкой.
+final class CheckRow: NSButton, Scalable {
+    init(_ title: String, tip: String) {
+        super.init(frame: .zero)
+        setButtonType(.switch)
+        self.title = title
+        toolTip = tip
+        refusesFirstResponder = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func resize(_ k: CGFloat) {
+        controlSize = k < 1.4 ? .regular : .large
+        font = .systemFont(ofSize: 12 * k, weight: .medium)
     }
 }

@@ -63,12 +63,15 @@ enum SelfTest {
 
     private static func editor(_ out: URL) {
         let savedWidth = Settings.shared.lineWidth
+        let savedRetina = Settings.shared.downscaleRetina
         let savedScale = UserDefaults.standard.object(forKey: "panelScale")
         UserDefaults.standard.removeObject(forKey: "panelScale")
         defer {
             Settings.shared.lineWidth = savedWidth
             UserDefaults.standard.set(savedScale, forKey: "panelScale")
+            Settings.shared.downscaleRetina = savedRetina
         }
+        Settings.shared.downscaleRetina = false
         let size = CGSize(width: 1100, height: 700)
         let image = picture(size, scale: 2) {
             for i in 0..<24 { write("Строка \(i): пример содержимого экрана, секрет 4815162342", 60, 20 + CGFloat(i) * 27, size: 16) }
@@ -204,7 +207,7 @@ enum SelfTest {
         menu.performActionForItem(at: menu.items.firstIndex { $0.tag == Tool.marker.rawValue }!)
         check("маркер выбирается в «Ещё»", canvas.tool == .marker)
         // Клик по образцу цвета открывает выпадашку, клик по холсту закрывает.
-        bar.tools.subviews[0].subviews.first { $0.toolTip == "Цвет, толщина и размер панелей" }?
+        bar.tools.subviews[0].subviews.first { $0.toolTip == "Цвет и толщина" }?
             .mouseDown(with: event(.leftMouseDown, 0, 0))
         check("выпадашка цвета открылась", !bar.palette.isHidden && root.bounds.contains(bar.palette.frame))
         shoot("editor-palette.png")
@@ -234,16 +237,30 @@ enum SelfTest {
         for k in [0.8, 1.0, 2.0] as [CGFloat] {
             canvas.setTool(.arrow)
             bar.setScale(k, finished: true)
-            bar.palette.isHidden = false
+            if bar.options.isHidden { bar.toggle(bar.options) }
             bar.place(around: canvas.selection!, in: size)
             widths.append(bar.tools.frame.width)
-            let all = [bar.tools, bar.actions, bar.palette].map(\.frame)
+            let all = [bar.tools, bar.actions, bar.options].map(\.frame)
             check("панели \(Int(k * 100))% на экране", all.allSatisfy(root.bounds.contains) && Settings.shared.panelScale == k
                     && Toolbar(canvas: canvas).tools.frame.size == bar.tools.frame.size, "\(all.map(\.size))")
             shoot("panels-\(Int(k * 100)).png")
         }
         check("размер кнопок меняется", widths[0] < widths[1] && widths[2] > widths[1] * 1.9)
-        bar.palette.isHidden = true
+        bar.setScale(1.25, finished: true)
+        shoot("options.png")
+        let cells = buttons(bar.tools).map(\.frame.size)
+        check("кнопки ровные и не вылезают", cells.allSatisfy { abs($0.width - $0.height) <= 1 && $0.height < bar.tools.frame.height }, "\(Set(cells.map { "\($0)" }))")
+        let check2x = buttons(bar.options).first { $0 is CheckRow }
+        check2x?.performClick(nil)
+        let small = Output.finalize(final, scale: 2)
+        check("галочка Retina: картинка вдвое меньше", small.image.width == final.width / 2 && small.image.height == final.height / 2
+                && small.scale == 1, "\(final.width)×\(final.height) → \(small.image.width)×\(small.image.height)")
+        save(small.image, out.appendingPathComponent("editor-1x.png"))
+        check2x?.performClick(nil)
+        check("без галочки полный размер", Output.finalize(final, scale: 2).image === final)
+        bar.toggle(bar.palette)
+        check("открыта только одна выпадашка", bar.options.isHidden && !bar.palette.isHidden)
+        bar.hideDropdowns()
 
         var bad: [CGRect] = []
         let screen = CGSize(width: 1728, height: 1117), full = CGRect(origin: .zero, size: screen)
