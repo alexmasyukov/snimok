@@ -10,6 +10,8 @@ final class HotKeyCenter {
     private var refs: [EventHotKeyRef] = []
     private var installed = false
     private(set) var failed: Set<Action> = []
+    /// Что система отдала и что сработает прямо сейчас.
+    private(set) var active: [Action: HotKey] = [:]
 
     func registerAll() {
         installHandler()
@@ -21,13 +23,19 @@ final class HotKeyCenter {
             let id = EventHotKeyID(signature: 0x534E_4D4B, id: UInt32(index))
             let status = RegisterEventHotKey(key.keyCode, key.modifiers, id,
                                              GetApplicationEventTarget(), 0, &ref)
-            if status == noErr, let ref { refs.append(ref) } else { failed.insert(action) }
+            if status == noErr, let ref {
+                refs.append(ref)
+                active[action] = key
+            } else {
+                failed.insert(action)
+            }
         }
     }
 
     func unregisterAll() {
         refs.forEach { UnregisterEventHotKey($0) }
         refs = []
+        active = [:]
     }
 
     private func installHandler() {

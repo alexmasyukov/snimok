@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 /// Уведомления, настройки и панельки записи.
@@ -6,6 +7,7 @@ extension SelfTest {
     static func interface(_ out: URL) {
         toasts()
         storage()
+        hotKeyLayouts()
         recordPanels(out)
         tabs(out)
         panelSample(out)
@@ -50,7 +52,7 @@ extension SelfTest {
         let again = Settings(defaults: defaults)
         check("настройки переживают перезапуск", again.folder.path == "/tmp/Снимки" && again.downscaleRetina && again.shutter == .pop
                 && again.toastPlace == .topRight && !again.hidesDockIcon && again.panelScale == 2 && again.lineWidth == 9.5
-                && again.colorIndex == 6 && again.video.fps == 60 && again.hotKey(for: .ocr) == key && again.hotKey(for: .area) == Action.area.defaultHotKey)
+                && again.colorIndex == 6 && again.video.fps == 60 && again.hotKey(for: .ocr) == key && again.hotKey(for: .area) == HotKeyLayout.shiftCommand.hotKey(for: .area))
 
         // Вид, в котором настройки писала версия 1.0.0.
         defaults.removePersistentDomain(forName: name)
@@ -63,6 +65,39 @@ extension SelfTest {
         check("настройки версии 1.0.0 читаются", old.folder.path == "/tmp/Старая" && old.toastPlace == .topLeft && old.panelScale == 1.5
                 && old.video == VideoOptions(format: .mov, codec: .hevc, quality: .low, fps: 60, showsCursor: false, systemAudio: true)
                 && old.hotKey(for: .ocr) == key)
+        check("свои клавиши прошлых версий остаются", old.hotKeyLayout == .basic && old.hotKey(for: .area).title == "⇧⌘9")
+    }
+
+    /// Две раскладки: по умолчанию ⇧⌘ с буквами, правки в одной не задевают другую.
+    private static func hotKeyLayouts() {
+        let name = "local.snimok.selftest.keys", defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        for layout in HotKeyLayout.allCases {
+            let titles = Action.allCases.map { layout.hotKey(for: $0).title }
+            check("раскладка «\(layout.title)» без повторов", Set(titles).count == titles.count, titles.joined(separator: " "))
+        }
+        let keys = Action.allCases.map { HotKeyLayout.shiftCommand.hotKey(for: $0) }
+        let editor = [kVK_ANSI_Z, kVK_ANSI_S, kVK_ANSI_A].map(UInt32.init)
+        check("в раскладке ⇧⌘ все сочетания с ⇧⌘ и не заняты редактором", keys.allSatisfy {
+            $0.modifiers == UInt32(cmdKey | shiftKey) && !editor.contains($0.keyCode)
+        })
+
+        defaults.set("/tmp/Старая", forKey: "folder") // прошлая версия стояла, но клавиши в ней не меняли
+        let settings = Settings(defaults: defaults), own = HotKey(keyCode: kVK_ANSI_J, modifiers: cmdKey | controlKey)
+        check("по умолчанию раскладка ⇧⌘", settings.hotKeyLayout == .shiftCommand
+                && settings.hotKey(for: .area).title == "⇧⌘X" && settings.hotKey(for: .ocr).title == "⇧⌘C")
+        settings.setHotKey(own, for: .area)
+        let next = Settings(defaults: defaults)
+        check("своё сочетание не меняет раскладку", next.hotKeyLayout == .shiftCommand && next.hotKey(for: .area) == own)
+        next.hotKeyLayout = .basic
+        check("в базовой раскладке свои клавиши", next.hotKey(for: .area).title == "⇧⌘9" && next.hotKey(for: .table).title == "⌥⌘8")
+        next.setHotKey(HotKey(keyCode: kVK_F5, modifiers: 0), for: .ocr)
+        let last = Settings(defaults: defaults)
+        check("выбор раскладки переживает перезапуск", last.hotKeyLayout == .basic && last.hotKey(for: .ocr).title == "F5")
+        last.hotKeyLayout = .shiftCommand
+        check("переключение ничего не теряет", last.hotKey(for: .area) == own && last.hotKey(for: .ocr).title == "⇧⌘C")
     }
 
     private static func recordPanels(_ out: URL) {

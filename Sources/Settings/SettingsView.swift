@@ -3,7 +3,7 @@ import SwiftUI
 /// Содержимое окна настроек: переключатель и три вкладки.
 struct SettingsView: View {
     /// Размер, при котором всё видно без прокрутки.
-    static let size = CGSize(width: 440, height: 660)
+    static let size = CGSize(width: 440, height: 700)
 
     enum Tab: String, CaseIterable, Identifiable {
         case general = "Общие", shots = "Скриншоты", video = "Видео"

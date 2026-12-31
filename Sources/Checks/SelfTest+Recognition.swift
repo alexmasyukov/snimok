@@ -1,7 +1,7 @@
 import AppKit
 import CoreImage
 
-/// Короткий текст и коды: всё, что ⌘⇧8 различает сам.
+/// Короткий текст и коды: всё, что распознавание различает само.
 extension SelfTest {
     private static func recognize(_ image: CGImage) -> Recognition? { try? Recognizer.recognize(image) }
 

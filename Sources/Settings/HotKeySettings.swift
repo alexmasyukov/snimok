@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Горячие клавиши: клик по сочетанию ждёт новое.
+/// Горячие клавиши: выбор раскладки, а клик по сочетанию ждёт новое.
 struct HotKeySettings: View {
     @ObservedObject var settings: Settings
     @State private var recording: Action?
@@ -10,6 +10,10 @@ struct HotKeySettings: View {
 
     var body: some View {
         Section("Горячие клавиши") {
+            Picker("Раскладка", selection: $settings.hotKeyLayout) {
+                ForEach(HotKeyLayout.allCases) { Text($0.title).tag($0) }
+            }
+            .onChange(of: settings.hotKeyLayout) { applyLayout() }
             ForEach(Action.allCases) { action in
                 LabeledContent(action.title) {
                     Button(recording == action ? "Нажми сочетание…" : settings.hotKey(for: action).title) {
@@ -21,6 +25,13 @@ struct HotKeySettings: View {
             if !note.isEmpty { Text(note).foregroundStyle(.orange).font(.callout) }
         }
         .onDisappear { stop() }
+    }
+
+    private func applyLayout() {
+        stop()
+        HotKeyCenter.shared.registerAll()
+        let taken = Action.allCases.filter(HotKeyCenter.shared.failed.contains).map { settings.hotKey(for: $0).title }
+        note = taken.isEmpty ? "" : "Система не отдала \(taken.joined(separator: ", ")), выбери другое"
     }
 
     private func start(_ action: Action) {

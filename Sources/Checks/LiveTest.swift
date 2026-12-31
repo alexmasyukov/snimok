@@ -37,6 +37,7 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         try await settingsPlace(frameKey)
         try await settingsComeToFront()
         try await dockIcon()
+        try await hotKeyLayouts()
         UserDefaults.standard.set(userFrame, forKey: frameKey)
         try await toasts()
 

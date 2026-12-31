@@ -44,6 +44,27 @@ extension LiveTest {
         check("настройки всегда впереди и с клавиатурой", result == "++++++", result)
     }
 
+    /// Выбор раскладки в открытом окне настроек сразу меняет горячие клавиши.
+    func hotKeyLayouts() async throws {
+        let layout = Settings.shared.hotKeyLayout, settings = SettingsWindow()
+        settings.show()
+        try await Task.sleep(for: .milliseconds(200))
+        var wrong: [String] = []
+        for next in [HotKeyLayout.basic, .shiftCommand] {
+            Settings.shared.hotKeyLayout = next
+            try await Task.sleep(for: .milliseconds(200))
+            let active = HotKeyCenter.shared.active
+            if !Action.allCases.allSatisfy({ active[$0] == next.hotKey(for: $0) }) {
+                wrong.append("\(next.title): \(active.values.map(\.title).sorted().joined(separator: " "))")
+            }
+        }
+        HotKeyCenter.shared.unregisterAll()
+        Settings.shared.hotKeyLayout = layout
+        settings.window.close()
+        settings.window.setFrameAutosaveName("")
+        check("выбор раскладки сразу меняет горячие клавиши", wrong.isEmpty, wrong.joined(separator: ", "))
+    }
+
     /// Значок в Dock появляется и прячется, а окно настроек остаётся впереди.
     func dockIcon() async throws {
         let hidden = NSApp.activationPolicy() == .accessory

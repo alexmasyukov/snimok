@@ -10,9 +10,14 @@ final class Settings: ObservableObject {
 
     /// Без хранилища значения живут только в памяти.
     let defaults: UserDefaults?
-    private var hotKeys: [Action: HotKey] = [:]
+    private var hotKeys: [String: HotKey] = [:]
 
-    init(defaults: UserDefaults?) { self.defaults = defaults }
+    init(defaults: UserDefaults?) {
+        self.defaults = defaults
+        // Кто менял клавиши до появления раскладок, остаётся при своих: они лежат в базовой.
+        let hasOldKeys = Action.allCases.contains { defaults?.object(forKey: HotKeyLayout.basic.storageKey(for: $0)) != nil }
+        if hasOldKeys, defaults?.object(forKey: "hotKeyLayout") == nil { hotKeyLayout = .basic }
+    }
 
     // Скриншоты
     @Stored("folder") var folder = Settings.home(.picturesDirectory).appendingPathComponent("Screenshots")
@@ -25,6 +30,7 @@ final class Settings: ObservableObject {
     @Stored("video") var video = VideoOptions()
 
     // Приложение
+    @Stored("hotKeyLayout") var hotKeyLayout = HotKeyLayout.shiftCommand
     @Stored("toastPlace") var toastPlace = Toast.Place.bottom
     /// Значок только в строке меню, без Dock.
     @Stored("hidesDockIcon") var hidesDockIcon = true
@@ -41,16 +47,19 @@ final class Settings: ObservableObject {
     }
 
     func hotKey(for action: Action) -> HotKey {
-        if let key = hotKeys[action] { return key }
-        let key = defaults?.object(forKey: "hotkey." + action.rawValue).flatMap(HotKey.restored) ?? action.defaultHotKey
-        hotKeys[action] = key
+        let name = hotKeyLayout.storageKey(for: action)
+        if let key = hotKeys[name] { return key }
+        let key = defaults?.object(forKey: name).flatMap(HotKey.restored) ?? hotKeyLayout.hotKey(for: action)
+        hotKeys[name] = key
         return key
     }
 
+    /// Меняет сочетание только в выбранной раскладке.
     func setHotKey(_ key: HotKey, for action: Action) {
         objectWillChange.send()
-        hotKeys[action] = key
-        defaults?.set(key.raw, forKey: "hotkey." + action.rawValue)
+        let name = hotKeyLayout.storageKey(for: action)
+        hotKeys[name] = key
+        defaults?.set(key.raw, forKey: name)
     }
 
     private static func home(_ folder: FileManager.SearchPathDirectory) -> URL {
