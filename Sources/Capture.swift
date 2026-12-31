@@ -42,13 +42,26 @@ enum Capture {
            let image = try? await shoot(screen, rect: rect, content: ready, hidingSelf: hidingSelf, hidden: hidden) {
             return image
         }
-        var fresh = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        // Только что показанный оверлей может дойти до системы на кадр позже.
-        for _ in 0..<5 where !hidden.isEmpty && !contains(fresh) {
-            try await Task.sleep(for: .milliseconds(20))
-            fresh = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        }
+        let fresh = try await list(withSelf: !hidden.isEmpty)
         return try await shoot(screen, rect: rect, content: fresh, hidingSelf: hidingSelf, hidden: hidden)
+    }
+
+    /// Свежий список. Только что показанное своё окно может дойти до системы на кадр позже, `withSelf` его дожидается.
+    private static func list(withSelf: Bool) async throws -> SCShareableContent {
+        var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        for _ in 0..<5 where withSelf && !contains(content) {
+            try await Task.sleep(for: .milliseconds(20))
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        }
+        return content
+    }
+
+    /// Экран без окон приложения, и нынешних, и будущих. Нужно, чтобы хоть одно уже было показано.
+    static func withoutSelf(_ screen: NSScreen) async throws -> SCContentFilter {
+        let content = try await list(withSelf: true)
+        guard let display = content.displays.first(where: { $0.displayID == screen.displayID }) else { throw CaptureError.noDisplay }
+        let me = ProcessInfo.processInfo.processIdentifier
+        return SCContentFilter(display: display, excludingApplications: content.applications.filter { $0.processID == me }, exceptingWindows: [])
     }
 
     private static func shoot(_ screen: NSScreen, rect: CGRect?, content: SCShareableContent, hidingSelf: Bool,
@@ -108,19 +121,25 @@ enum Output {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    static func save(_ image: CGImage, scale: CGFloat, to folder: URL) throws -> URL {
-        guard let data = png(image, scale: scale) else { throw CocoaError(.fileWriteUnknown) }
+    /// Свободное имя с датой. Папка создаётся, если её нет.
+    static func newFile(_ name: String, _ ext: String, in folder: URL) throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let base = "Снимок " + format.string(from: Date())
-        var url = folder.appendingPathComponent(base + ".png")
+        let base = name + " " + format.string(from: Date())
+        var url = folder.appendingPathComponent(base + "." + ext)
         var n = 2
         while FileManager.default.fileExists(atPath: url.path) {
-            url = folder.appendingPathComponent("\(base) (\(n)).png")
+            url = folder.appendingPathComponent("\(base) (\(n)).\(ext)")
             n += 1
         }
+        return url
+    }
+
+    static func save(_ image: CGImage, scale: CGFloat, to folder: URL) throws -> URL {
+        guard let data = png(image, scale: scale) else { throw CocoaError(.fileWriteUnknown) }
+        let url = try newFile("Снимок", "png", in: folder)
         try data.write(to: url, options: .withoutOverwriting)
         return url
     }

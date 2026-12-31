@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Carbon.HIToolbox
 import SwiftUI
 
@@ -13,12 +14,13 @@ enum SelfTest {
 
     static func run(output: URL) -> Bool {
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        // Части независимы: `--part editor|scroll|ocr` запускает одну.
+        // Части независимы: `--part editor|scroll|ocr|video` запускает одну.
         let args = CommandLine.arguments
         let part = args.firstIndex(of: "--part").flatMap { args.count > $0 + 1 ? args[$0 + 1] : nil }
-        if part == nil || part == "editor" { editor(output); toasts(output) }
+        if part == nil || part == "editor" { editor(output); toasts(output); tabs(output) }
         if part == nil || part == "scroll" { stitching(output) }
         if part == nil || part == "ocr" { recognition() }
+        if part == nil || part == "video" { video(output) }
         print(failures == 0 ? "ALL OK" : "FAILED: \(failures)")
         return failures == 0
     }
@@ -60,6 +62,51 @@ enum SelfTest {
         try? Output.png(image, scale: 2)?.write(to: url)
     }
 
+    // MARK: Видео
+
+    private static func video(_ out: URL) {
+        var o = VideoOptions()
+        let screen = CGSize(width: 1728, height: 1117), big = CGSize(width: 3008, height: 1692)
+        let high = o.frameSize(points: screen, scale: 2), fit = o.frameSize(points: big, scale: 2)
+        o.quality = .low
+        let low = o.frameSize(points: screen, scale: 2)
+        o.quality = .high
+        o.codec = .hevc
+        let hevc = o.frameSize(points: big, scale: 2)
+        check("размер кадра чётный и посильный кодеку", high == CGSize(width: 3456, height: 2234) && low == CGSize(width: 1728, height: 1116)
+                && fit == CGSize(width: 4096, height: 2304) && hevc == CGSize(width: 6016, height: 3384), "\(high) \(low) \(fit) \(hevc)")
+        check("время записи", Recorder.clock(65) == "1:05" && Recorder.clock(3725) == "1:02:05")
+
+        for format in VideoOptions.Format.allCases { for codec in VideoOptions.Codec.allCases { for quality in VideoOptions.Quality.allCases {
+            let options = VideoOptions(format: format, codec: codec, quality: quality, fps: 60)
+            let size = options.frameSize(points: CGSize(width: 65, height: 81), scale: 2)
+            let url = out.appendingPathComponent("video-\(codec)-\(quality).\(format)")
+            try? FileManager.default.removeItem(at: url)
+            let done = DispatchSemaphore(value: 0)
+            var info = ""
+            var ok = false
+            Task.detached {
+                defer { done.signal() }
+                do {
+                    let writer = try VideoWriter(url: url, size: size, options: options)
+                    var buffer: CVPixelBuffer?
+                    CVPixelBufferCreate(nil, Int(size.width), Int(size.height), kCVPixelFormatType_32BGRA,
+                                        [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
+                    // Экран замер на третьем кадре, а остановили через две секунды.
+                    for i in 0..<3 { writer.add(buffer!, at: CMTime(value: 6000 + Int64(i), timescale: 60)) }
+                    _ = try await writer.finish(at: CMTime(value: 6120, timescale: 60))
+                    let asset = AVURLAsset(url: url), track = try await asset.loadTracks(withMediaType: .video)[0]
+                    let seconds = try await asset.load(.duration).seconds, real = try await track.load(.naturalSize)
+                    let kind = try await track.load(.formatDescriptions)[0].mediaSubType
+                    ok = abs(seconds - 2) < 0.05 && real == size && kind == (codec == .h264 ? .h264 : .hevc)
+                    info = "\(seconds) с, \(real), \(kind)"
+                } catch { info = "\(error)" }
+            }
+            done.wait()
+            check("видео \(format) \(codec) \(quality)", ok, info)
+        } } }
+    }
+
     // MARK: Уведомления
 
     private static func toasts(_ out: URL) {
@@ -76,7 +123,7 @@ enum SelfTest {
         defer { UserDefaults.standard.set(saved, forKey: "panelScale") }
         for k in [1.2, 2.0] {
             Settings.shared.panelScale = k
-            let view = NSHostingView(rootView: SettingsView())
+            let view = NSHostingView(rootView: SettingsView(tab: .shots))
             view.frame = CGRect(origin: .zero, size: SettingsView.size)
             let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
             window.contentView = view
@@ -88,6 +135,30 @@ enum SelfTest {
             guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return check("окно настроек", false) }
             view.cacheDisplay(in: view.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("settings-\(Int(k * 100)).png"))
+        }
+    }
+
+    /// Вкладки настроек, как их видно без прокрутки.
+    private static func tabs(_ out: URL) {
+        let hud = Recorder.panels(NSScreen.screens[0], CGRect(x: 200, y: 200, width: 600, height: 300), framed: false,
+                                  NSTextField(labelWithString: "1:02:05"), target: nil)
+        if let v = hud.controls.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("recording.png"))
+        }
+        hud.close()
+        for tab in SettingsView.Tab.allCases {
+            let view = NSHostingView(rootView: SettingsView(tab: tab))
+            view.frame = CGRect(origin: .zero, size: SettingsView.size)
+            let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.contentView = view
+            RunLoop.main.run(until: Date() + 0.4)
+            func scrolls(_ v: NSView) -> [NSScrollView] { v.subviews.flatMap { ($0 as? NSScrollView).map { [$0] } ?? scrolls($0) } }
+            let tall = scrolls(view).compactMap(\.documentView?.frame.height).max() ?? 0, seen = scrolls(view).first?.contentSize.height ?? 0
+            check("вкладка «\(tab.rawValue)» без прокрутки", tall > 0 && tall <= seen + 1, "\(tall) из \(seen)")
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("tab-\(tab).png"))
         }
     }
 

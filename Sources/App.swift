@@ -7,6 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = SettingsWindow()
     private var overlay: Overlay?
     private var scroll: ScrollCapture?
+    private var recorder: Recorder?
+    private var quitting = false
     private var documents: [DocumentWindow] = []
     /// Без этого macOS усыпляет фоновое приложение, и оно отвечает на хоткей с задержкой.
     private let awake = ProcessInfo.processInfo.beginActivity(
@@ -50,9 +52,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if action == .scroll { scroll.finish(save: true) }
             return
         }
+        // Любой хоткей записи останавливает её, а скриншоты во время записи работают как обычно.
+        if let recorder, action.isVideo { return recorder.finish() }
         guard overlay == nil else { return }
         guard CGPreflightScreenCaptureAccess() else { return askForAccess() }
         Toast.hide()
+        if action == .videoScreen { return record(NSScreen.underMouse ?? NSScreen.screens[0], nil) }
         show(action)
         CATransaction.flush()
         log.notice("overlay shown \(Self.ms(pressed)) ms after key press")
@@ -79,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .screen: ""
         case .scroll: "Выдели область, которую будешь прокручивать"
         case .ocr: "Выдели текст, он сразу попадёт в буфер"
+        case .video, .videoScreen: "Выдели область для записи"
         }
         overlay = Overlay(screens: NSScreen.screens, mode: action == .area || action == .screen ? .edit : .pick, hint: hint,
                           selectAllOn: action == .screen ? NSScreen.underMouse : nil) { [weak self] command, canvas, screen in
@@ -90,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 closeOverlay()
                 if action == .ocr, let crop { recognize(crop) }
                 if action == .scroll, let rect { startScroll(screen, rect) }
+                if action == .video, let rect { record(screen, rect) }
             case .ocr:
                 let crop = canvas.croppedBase()
                 closeOverlay()
@@ -121,6 +128,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Settings.shared.shutter.play()
             openDocument(image, scale: screen.backingScaleFactor)
         }
+    }
+
+    private func record(_ screen: NSScreen, _ rect: CGRect?) {
+        if let rect, min(rect.width, rect.height) < 64 { return Toast.error("Область слишком маленькая для записи") }
+        tray?.isRecording = true
+        recorder = Recorder(screen: screen, rect: rect, options: Settings.shared.video, folder: Settings.shared.videoFolder) { [weak self] result, interrupted in
+            guard let self else { return }
+            recorder = nil
+            tray?.isRecording = false
+            switch result {
+            case .success(let url) where interrupted == nil: Toast.show("Видео сохранено", detail: url.path)
+            case .success: Toast.error("Запись прервалась, снятое сохранено", interrupted)
+            case .failure(let error): Toast.error("Видео не записалось", error)
+            }
+            if quitting { NSApp.reply(toApplicationShouldTerminate: true) }
+        }
+    }
+
+    /// Выход посреди записи сначала дописывает файл.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let recorder else { return .terminateNow }
+        quitting = true
+        recorder.finish()
+        return .terminateLater
     }
 
     private func openDocument(_ image: CGImage, scale: CGFloat) {

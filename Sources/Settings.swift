@@ -9,6 +9,8 @@ final class Settings: ObservableObject {
     /// Сохранять картинку размером как на экране, а не в полном разрешении Retina.
     @Published var downscaleRetina: Bool { didSet { defaults.set(downscaleRetina, forKey: "downscaleRetina") } }
     @Published var toastPlace: Toast.Place { didSet { defaults.set(toastPlace.rawValue, forKey: "toastPlace") } }
+    @Published var videoFolder: URL { didSet { defaults.set(videoFolder.path, forKey: "videoFolder") } }
+    @Published var video: VideoOptions { didSet { defaults.set(try? JSONEncoder().encode(video), forKey: "video") } }
     @Published var shutter: Shutter { didSet { defaults.set(shutter.rawValue, forKey: "shutter") } }
     /// Значок только в строке меню, без Dock.
     @Published var hidesDockIcon: Bool { didSet { defaults.set(hidesDockIcon, forKey: "hidesDockIcon") } }
@@ -16,6 +18,9 @@ final class Settings: ObservableObject {
 
     private init() {
         downscaleRetina = defaults.bool(forKey: "downscaleRetina")
+        videoFolder = defaults.string(forKey: "videoFolder").map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0]
+        video = defaults.data(forKey: "video").flatMap { try? JSONDecoder().decode(VideoOptions.self, from: $0) } ?? VideoOptions()
         shutter = defaults.string(forKey: "shutter").flatMap(Shutter.init) ?? .none
         hidesDockIcon = defaults.object(forKey: "hidesDockIcon") as? Bool ?? true
         toastPlace = defaults.string(forKey: "toastPlace").flatMap(Toast.Place.init) ?? .bottom

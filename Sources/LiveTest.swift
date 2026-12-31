@@ -4,7 +4,7 @@ import Carbon.HIToolbox
 /// Проверка на настоящем экране, нужен доступ к записи экрана:
 /// `open -n build/Снимок.app --args --livetest <файл отчёта>`. Снимает только своё тестовое окно.
 final class LiveTest: NSObject, NSApplicationDelegate {
-    private let report: URL
+    let report: URL
     private var lines: [String] = []
 
     private let benchmark: Bool
@@ -23,7 +23,7 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func check(_ name: String, _ ok: Bool, _ info: String = "") {
+    func check(_ name: String, _ ok: Bool, _ info: String = "") {
         lines.append((ok ? "ok    " : "FAIL  ") + name + "  " + info)
     }
 
@@ -68,6 +68,7 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         try await stitching(screen, rect: rect, first: first, page: page, in: scroll)
         try await overlay(screen, rect: rect)
         window.orderOut(nil)
+        try await video(screen)
     }
 
     /// Сообщения встают на выбранное место, пример живёт вместе с настройками.

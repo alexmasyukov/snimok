@@ -23,8 +23,14 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         w.styleMask = [.titled, .closable]
         w.isReleasedWhenClosed = false
         w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        w.setContentSize(CGSize(width: SettingsView.size.width, height: min(SettingsView.size.height, area.height - 60)))
-        if !w.setFrameUsingName(Self.frameName) {
+        let size = CGSize(width: SettingsView.size.width, height: min(SettingsView.size.height, area.height - 60))
+        w.setContentSize(size)
+        if w.setFrameUsingName(Self.frameName) {
+            // Размер в прошлой версии мог быть другим, запоминается только место.
+            let corner = CGPoint(x: w.frame.minX, y: w.frame.maxY)
+            w.setContentSize(size)
+            w.setFrameTopLeftPoint(corner)
+        } else {
             w.setFrameOrigin(CGPoint(x: (area.midX - w.frame.width / 2).rounded(), y: (area.midY - w.frame.height / 2).rounded()))
         }
         w.setFrameAutosaveName(Self.frameName)

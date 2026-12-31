@@ -50,7 +50,9 @@ struct HotKey: Codable, Equatable {
 }
 
 enum Action: String, CaseIterable, Identifiable {
-    case area, screen, scroll, ocr
+    case area, screen, scroll, ocr, video, videoScreen
+
+    var isVideo: Bool { self == .video || self == .videoScreen }
     var id: String { rawValue }
 
     var title: String {
@@ -59,6 +61,8 @@ enum Action: String, CaseIterable, Identifiable {
         case .screen: "Скриншот всего экрана"
         case .scroll: "Скриншот с прокруткой"
         case .ocr: "Распознать текст"
+        case .video: "Запись области"
+        case .videoScreen: "Запись всего экрана"
         }
     }
 
@@ -68,6 +72,8 @@ enum Action: String, CaseIterable, Identifiable {
         case .screen: "display"
         case .scroll: "arrow.up.and.down.square"
         case .ocr: "text.viewfinder"
+        case .video: "record.circle"
+        case .videoScreen: "video"
         }
     }
 
@@ -77,8 +83,9 @@ enum Action: String, CaseIterable, Identifiable {
         case .screen: kVK_ANSI_0
         case .scroll: kVK_ANSI_7
         case .ocr: kVK_ANSI_8
+        case .video, .videoScreen: kVK_ANSI_6
         }
-        return HotKey(keyCode: key, modifiers: cmdKey | shiftKey)
+        return HotKey(keyCode: key, modifiers: self == .videoScreen ? cmdKey | optionKey : cmdKey | shiftKey)
     }
 }
 

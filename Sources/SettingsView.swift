@@ -4,7 +4,7 @@ import SwiftUI
 
 struct SettingsView: View {
     /// Размер, при котором всё видно без прокрутки.
-    static let size = CGSize(width: 440, height: 850)
+    static let size = CGSize(width: 440, height: 640)
 
     @ObservedObject var settings = Settings.shared
     @State private var recording: Action?
@@ -12,51 +12,81 @@ struct SettingsView: View {
     @State private var note = ""
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
+    enum Tab: String, CaseIterable, Identifiable {
+        case general = "Общие", shots = "Скриншоты", video = "Видео"
+        var id: String { rawValue }
+    }
+    @State var tab = Tab.general
+
     var body: some View {
-        Form {
-            Section("Горячие клавиши") {
-                ForEach(Action.allCases) { action in
-                    LabeledContent(action.title) {
-                        Button(recording == action ? "Нажми сочетание…" : settings.hotKey(for: action).title) {
-                            recording == action ? stop() : start(action)
-                        }
-                        .frame(minWidth: 140, alignment: .trailing)
-                    }
-                }
-                if !note.isEmpty { Text(note).foregroundStyle(.orange).font(.callout) }
+        VStack(spacing: 0) {
+            Picker("Раздел", selection: $tab) {
+                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
             }
-            Section("Сохранение") {
-                LabeledContent("Папка") {
-                    Button(settings.folder.lastPathComponent) { chooseFolder() }
-                        .help(settings.folder.path)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            Form {
+                switch tab {
+                case .general:
+                    keys
+                    notifications
+                    system
+                case .shots:
+                    saving
+                    panels
+                case .video:
+                    VideoSettings(options: $settings.video, folder: $settings.videoFolder)
                 }
-                Toggle("Масштабировать для Retina", isOn: $settings.downscaleRetina)
-                    .help("Картинка получается того же размера, что на экране: пикселей по ширине и высоте вдвое меньше")
-                Picker("Звук при скриншоте", selection: $settings.shutter) {
-                    ForEach(Shutter.allCases) { Text($0.title).tag($0) }
-                }
-                .onChange(of: settings.shutter) { _, sound in sound.play() }
             }
-            panels
-            notifications
-            Section {
-                Toggle("Скрывать значок из Dock", isOn: $settings.hidesDockIcon)
-                    .help("Значок остаётся только в строке меню")
-                    .onChange(of: settings.hidesDockIcon) { _, hidden in Dock.apply(hidden: hidden) }
-                Toggle("Запускать при входе в систему", isOn: $launchAtLogin)
-                    .onChange(of: launchAtLogin) { _, on in
-                        do {
-                            if on { try SMAppService.mainApp.register() }
-                            else { try SMAppService.mainApp.unregister() }
-                        } catch {
-                            note = "Автозапуск не изменился: \(error.localizedDescription)"
-                            launchAtLogin = SMAppService.mainApp.status == .enabled
-                        }
-                    }
-            }
+            .formStyle(.grouped)
         }
-        .formStyle(.grouped)
+        .onChange(of: tab) { stop() }
         .onDisappear { stop() }
+    }
+
+    private var keys: some View {
+        Section("Горячие клавиши") {
+            ForEach(Action.allCases) { action in
+                LabeledContent(action.title) {
+                    Button(recording == action ? "Нажми сочетание…" : settings.hotKey(for: action).title) {
+                        recording == action ? stop() : start(action)
+                    }
+                    .frame(minWidth: 140, alignment: .trailing)
+                }
+            }
+            if !note.isEmpty { Text(note).foregroundStyle(.orange).font(.callout) }
+        }
+    }
+
+    private var saving: some View {
+        Section("Сохранение") {
+            FolderRow(folder: $settings.folder)
+            Toggle("Масштабировать для Retina", isOn: $settings.downscaleRetina)
+                .help("Картинка получается того же размера, что на экране: пикселей по ширине и высоте вдвое меньше")
+            Picker("Звук при скриншоте", selection: $settings.shutter) {
+                ForEach(Shutter.allCases) { Text($0.title).tag($0) }
+            }
+            .onChange(of: settings.shutter) { _, sound in sound.play() }
+        }
+    }
+
+    private var system: some View {
+        Section {
+            Toggle("Скрывать значок из Dock", isOn: $settings.hidesDockIcon)
+                .help("Значок остаётся только в строке меню")
+                .onChange(of: settings.hidesDockIcon) { _, hidden in Dock.apply(hidden: hidden) }
+            Toggle("Запускать при входе в систему", isOn: $launchAtLogin)
+                .onChange(of: launchAtLogin) { _, on in
+                    do {
+                        if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                    } catch {
+                        note = "Автозапуск не изменился: \(error.localizedDescription)"
+                        launchAtLogin = SMAppService.mainApp.status == .enabled
+                    }
+                }
+        }
     }
 
     private var panels: some View {
@@ -112,15 +142,6 @@ struct SettingsView: View {
             recording = nil
             HotKeyCenter.shared.registerAll()
         }
-    }
-
-    private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.directoryURL = settings.folder
-        if panel.runModal() == .OK, let url = panel.url { settings.folder = url }
     }
 }
 
