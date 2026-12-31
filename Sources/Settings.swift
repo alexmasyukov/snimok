@@ -28,11 +28,7 @@ final class Settings: ObservableObject {
         defaults.set(try? JSONEncoder().encode(key), forKey: "hotkey." + action.rawValue)
     }
 
-    // Последние инструмент, цвет и толщина в редакторе.
-    var tool: Tool {
-        get { (defaults.object(forKey: "tool") as? Int).flatMap(Tool.init) ?? .arrow }
-        set { defaults.set(newValue.rawValue, forKey: "tool") }
-    }
+    // Последние цвет и толщина в редакторе. Инструмент не запоминается: каждый снимок начинается со стрелки.
     var colorIndex: Int {
         get { defaults.integer(forKey: "colorIndex") }
         set { defaults.set(newValue, forKey: "colorIndex") }
