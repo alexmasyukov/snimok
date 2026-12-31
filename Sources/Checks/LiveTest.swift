@@ -59,6 +59,7 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         try await stitching(screen, rect: rect, first: first, page: page, in: scroll)
         try await overlay(screen, rect: rect)
         try await earlyCommand(screen)
+        try await shotFlow(screen, rect: rect)
         window.orderOut(nil)
         await saving(first)
         try await video(screen)

@@ -1,13 +1,16 @@
 import AppKit
 
 /// Готовая картинка: размер, кодирование, буфер обмена и файлы.
+@MainActor
 enum Output {
+    /// У проверок свой буфер, чтобы не портить пользователю содержимое общего.
+    static let board: NSPasteboard = Launch.mode == .app ? .general : .withUniqueName()
+
     /// Сколько пикселей готовой картинки приходится на точку экрана.
-    @MainActor
     static func scale(for screen: CGFloat) -> CGFloat { Settings.shared.downscaleRetina ? min(1, screen) : screen }
 
     /// При `target` меньше исходного убирает удвоение Retina.
-    static func resize(_ image: CGImage, from scale: CGFloat, to target: CGFloat) -> CGImage {
+    nonisolated static func resize(_ image: CGImage, from scale: CGFloat, to target: CGFloat) -> CGImage {
         guard target < scale else { return image }
         func side(_ v: Int) -> Int { max(1, Int((CGFloat(v) * target / scale).rounded())) }
         guard let ctx = CGContext.bitmap(side(image.width), side(image.height), image.drawableSpace) else { return image }
@@ -16,30 +19,30 @@ enum Output {
         return ctx.makeImage() ?? image
     }
 
-    static func png(_ image: CGImage, scale: CGFloat) -> Data? {
+    nonisolated static func png(_ image: CGImage, scale: CGFloat) -> Data? {
         let rep = NSBitmapImageRep(cgImage: image)
         rep.size = NSSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
         return rep.representation(using: .png, properties: [:])
     }
 
     static func copy(png data: Data) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setData(data, forType: .png)
+        board.clearContents()
+        board.setData(data, forType: .png)
     }
 
     static func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        board.clearContents()
+        board.setString(text, forType: .string)
     }
 
-    static func save(png data: Data, to folder: URL) throws -> URL {
+    nonisolated static func save(png data: Data, to folder: URL) throws -> URL {
         let url = try newFile("Снимок", "png", in: folder)
         try data.write(to: url, options: .withoutOverwriting)
         return url
     }
 
     /// Свободное имя с датой. Папка создаётся, если её нет.
-    static func newFile(_ name: String, _ ext: String, in folder: URL) throws -> URL {
+    nonisolated static func newFile(_ name: String, _ ext: String, in folder: URL) throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
