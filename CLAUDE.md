@@ -1,21 +1,23 @@
 # Снимок
 
-Скриншоттер для macOS: Swift, AppKit, ScreenCaptureKit, Vision. Без зависимостей и без Xcode-проекта: `build.sh` вызывает `swiftc` по `Sources/*.swift`. Возможности и клавиши — в `README.md`, текущее состояние и решения — в `docs/STATUS.md`.
+Скриншоты, запись экрана и распознавание текста для macOS: Swift, AppKit, ScreenCaptureKit, Vision. Без зависимостей и без Xcode-проекта: `build.sh` вызывает `swiftc` по `Sources/*.swift`. Возможности и клавиши — в `README.md`, текущее состояние и решения — в `docs/STATUS.md`.
 
 ## Как работать
 
 - Собрать: `./build.sh`. Тесты: `./test.sh`. Настоящий экран: `./live.sh livetest`, скорость: `./live.sh bench`.
 - После правки: собрать, прогнать `test.sh`, а если тронуты съёмка, слои или оверлей, ещё и `live.sh livetest`. Затем закоммитить и перезапустить: `pkill -x Snimok; open build/Снимок.app`.
 - Коммитить каждую готовую правку без напоминаний, сообщения на английском. Пушить только по просьбе.
-- Внешний вид проверять глазами: `./test.sh <папка>` кладёт туда `editor-*.png`, `panels-*.png`, `options.png`, `settings-*.png`, `tab-*.png`, `recording.png`, `hover-*.png`. Снимки редактора сняты через `layer.render`, поэтому мозаика на них мягкая, на экране она чёткая. Точное сравнение — `build/live-seen.png` и `build/live-saved.png` после `livetest`.
+- `livetest` на пару секунд занимает экран, двигает указатель и окно настроек. Проверки курсора, фокуса и Dock могут сбиться, если в это время работать за компьютером: сначала повторить прогон.
+- Настройки видео хранятся целиком (`video` в UserDefaults), поэтому новое значение по умолчанию у того, кто уже менял их, само не появится.
+- Внешний вид проверять глазами: `./test.sh <папка>` кладёт туда `editor-*.png`, `panels-*.png`, `options.png`, `settings-*.png`, `tab-*.png`, `recording.png`, `record-prompt.png`, `hover-*.png`. Снимки редактора сняты через `layer.render`, поэтому мозаика на них мягкая, на экране она чёткая. Точное сравнение — `build/live-seen.png` и `build/live-saved.png` после `livetest`.
 - Интерфейс и комментарии в коде на русском.
-
 - Релиз: поднять `VERSION` в `build.sh`, `./build.sh release`, тег `v<версия>`, `gh release create`. Подписывать релиз сертификатом Apple Development нельзя: в нём личная почта. В коммитах служебный адрес GitHub.
 
 ## Устройство
 
 | Файл | За что отвечает |
 |---|---|
+| `main.swift` | Запуск: приложение, `--selftest`, `--livetest` или `--bench` |
 | `App.swift` | Хоткеи и команды → съёмка → оверлей → копирование или сохранение |
 | `HotKeys.swift` | Глобальные хоткеи через Carbon, доступ к Accessibility не нужен |
 | `Tray.swift`, `Dock.swift` | Значок и меню в строке меню; значок в Dock с главным меню |
