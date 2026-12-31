@@ -30,9 +30,11 @@ enum Output {
         board.setData(data, forType: .png)
     }
 
-    static func copy(_ text: String) {
+    /// `html` нужен таблице: Word и «Заметки» вставят её таблицей, а Excel и Numbers разложат `text` по ячейкам.
+    static func copy(_ text: String, html: String? = nil) {
         board.clearContents()
         board.setString(text, forType: .string)
+        if let html { board.setString(html, forType: .html) }
     }
 
     nonisolated static func save(png data: Data, to folder: URL) throws -> URL {

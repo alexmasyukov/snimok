@@ -36,6 +36,8 @@ extension LiveTest {
         let text = Output.board.string(forType: .string) ?? ""
         check("текст попадает в буфер", text.contains("проверка Save") && Toast.text == "Текст распознан", String(text.prefix(40)))
 
+        try await tableAndCode(screen, flow)
+
         _ = try await pick(.video)
         check("область для видео передаётся записи", area == rect && !flow.isPicking, "\(area ?? .null)")
 
@@ -52,8 +54,37 @@ extension LiveTest {
         check("прокрутка открывает окно с результатом", scrolling && deaf && shown && DocumentWindow.opened.isEmpty)
     }
 
-    /// Ждёт условие, но не дольше пяти секунд.
-    private func wait(_ done: () -> Bool) async throws {
-        for _ in 0..<100 where !done() { try await Task.sleep(for: .milliseconds(50)) }
+    /// Таблица и QR-код в окне на экране: один и тот же хоткей понимает, что выделено.
+    private func tableAndCode(_ screen: NSScreen, _ flow: ShotFlow) async throws {
+        let rows = [["Месяц", "Продажи", "Возвраты"], ["Январь", "12480", "7"], ["Февраль", "9315", "0"], ["Март", "15002", "12"]]
+        let table = SelfTest.picture(of: rows, .ruled, columns: [120, 120, 120])
+        let code = SelfTest.code("CIQRCodeGenerator", "https://example.com/снимок")
+        for (image, size, toast) in [(table, CGSize(width: table.width / 2, height: table.height / 2), "Таблица распознана"),
+                                     (code, CGSize(width: 160, height: 160), "QR-код распознан")] {
+            let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: screen.frame.midX - 200, y: screen.frame.midY - 100), size: size),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.level = .statusBar
+            window.contentView = NSImageView(image: NSImage(cgImage: image, size: size))
+            window.backgroundColor = .white
+            window.orderFrontRegardless()
+            try await Task.sleep(for: .milliseconds(200))
+            flow.start(.ocr, pressed: Date())
+            guard let overlay = NSApp.keyWindow, let canvas = overlay.firstResponder as? Canvas else { return check(toast, false, "нет холста") }
+            let f = window.frame, top = screen.frame.maxY - f.maxY, started = Date()
+            CanvasDriver(canvas: canvas, window: overlay).drag([(f.minX, top), (f.maxX, top + f.height)])
+            // После новой сборки модель таблиц готовится до полутора минут.
+            try await wait(seconds: 90) { Toast.text == toast || Toast.text.contains("не распознан") }
+            let took = Int(Date().timeIntervalSince(started) * 1000)
+            window.orderOut(nil)
+            let text = Output.board.string(forType: .string) ?? ""
+            let right = image === code ? text == "https://example.com/снимок" && Output.board.string(forType: .html) == nil
+                : text == rows.map { $0.joined(separator: "\t") }.joined(separator: "\n") && Output.board.string(forType: .html)?.contains("<td>12480</td>") == true
+            check("\(toast) и попадает в буфер", Toast.text == toast && right, "\(took) мс, \(text.debugDescription)")
+        }
+    }
+
+    private func wait(seconds: Int = 5, _ done: () -> Bool) async throws {
+        for _ in 0..<seconds * 20 where !done() { try await Task.sleep(for: .milliseconds(50)) }
     }
 }

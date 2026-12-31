@@ -12,7 +12,12 @@ enum SelfTest {
             interface(out)
         }),
         ("scroll", stitching),
-        ("ocr", { _ in recognition() }),
+        ("ocr", { _ in
+            recognition()
+            shortText()
+            codes()
+            tables()
+        }),
         ("video", video),
     ]
 
@@ -26,6 +31,18 @@ enum SelfTest {
     static func check(_ name: String, _ ok: Bool, _ info: String = "") {
         print((ok ? "ok    " : "FAIL  ") + name + (info.isEmpty ? "" : "  " + info))
         if !ok { failures += 1 }
+    }
+
+    /// Дожидается фоновой работы, не выходя из обычной проверки.
+    static func wait<T: Sendable>(_ work: @escaping @Sendable () async -> T) -> T {
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var result: T? // пишется до сигнала, читается после него
+        Task.detached {
+            result = await work()
+            done.signal()
+        }
+        done.wait()
+        return result!
     }
 
     /// Белая картинка, на которой можно рисовать в точках от левого верхнего угла.

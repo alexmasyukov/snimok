@@ -34,7 +34,7 @@ enum Action: String, CaseIterable, Identifiable {
         switch self {
         case .area: "Выдели область. Esc — отмена"
         case .scroll: "Выдели область, которую будешь прокручивать"
-        case .ocr: "Выдели текст, он сразу попадёт в буфер"
+        case .ocr: "Выдели текст, таблицу или QR-код — всё сразу попадёт в буфер"
         case .video: "Выдели область для записи"
         case .screen, .videoScreen: ""
         }

@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Готовит заранее всё, чего иначе ждал бы первый снимок.
     private func warmUp() {
-        DispatchQueue.global(qos: .utility).async { OCR.warmUp() }
+        Task.detached(priority: .utility) { await Recognizer.warmUp() }
         if ScreenAccess.isGranted { Overlay.warmUp() }
         prepareCapture()
         NotificationCenter.default.addObserver(self, selector: #selector(prepareCapture),

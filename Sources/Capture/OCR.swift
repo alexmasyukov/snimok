@@ -1,9 +1,14 @@
 import CoreGraphics
 import CoreML
-import CoreText
 import Foundation
 import os
 import Vision
+
+/// Найденный кусок текста и его место: пиксели картинки, ноль слева сверху.
+struct TextPiece {
+    let text: String
+    let box: CGRect
+}
 
 /// Распознавание текста через Apple Vision. Всё происходит на этом Mac, без сети.
 ///
@@ -13,51 +18,48 @@ import Vision
 enum OCR {
     static let languages = ["ru-RU", "en-US"]
 
-    static func recognize(_ image: CGImage) throws -> String {
-        let shortest = min(image.width, image.height)
-        let first: CGFloat = shortest < 400 ? 3 : (shortest < 1200 ? 2 : 1)
+    static func recognize(_ image: CGImage) throws -> [TextPiece] {
         var lastError: Error?
         var succeeded = false
-        for scale in [first] + [2, 4, 1].filter({ $0 != first }) {
-            guard let prepared = prepare(image, scale: scale) else { continue }
+        for scale in [Prepared.scale(for: image)] + [2, 4, 1].filter({ $0 != Prepared.scale(for: image) }) {
+            guard let prepared = Prepared(image, scale: scale) else { continue }
             do {
-                let text = try pass(prepared)
+                let found = try pass(prepared.image).map { TextPiece(text: $0.text, box: prepared.original($0.box)) }
                 succeeded = true
-                if !text.isEmpty { return text }
+                if !found.isEmpty { return found }
             } catch {
                 lastError = error
             }
         }
         // Ошибку движка нельзя выдавать за «текста нет».
         if !succeeded, let lastError { throw lastError }
-        return ""
+        return []
     }
 
-    /// Первое распознавание после установки, обновления или чистки кэшей macOS длится
-    /// до полутора минут: система готовит модель. Делаем это заранее, в фоне.
-    static func warmUp() {
-        guard let ctx = CGContext.bitmap(400, 120) else { return }
-        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
-        ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 120))
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "Проверка Test 123", attributes: [
-            kCTFontAttributeName as NSAttributedString.Key: CTFontCreateWithName("Helvetica" as CFString, 36, nil)]))
-        ctx.textPosition = CGPoint(x: 30, y: 45)
-        CTLineDraw(line, ctx)
-        guard let image = ctx.makeImage() else { return }
-        let started = Date()
-        do {
-            _ = try pass(image)
-            log.notice("OCR ready in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
-        } catch {
-            log.error("OCR warm-up failed: \(String(describing: error), privacy: .public)")
+    /// Собирает куски в строки: сверху вниз, слева направо.
+    static func rows(_ pieces: [TextPiece]) -> [[TextPiece]] {
+        var rows: [[TextPiece]] = []
+        for piece in pieces.sorted(by: { $0.box.midY < $1.box.midY }) {
+            if let anchor = rows.last?.first,
+               abs(anchor.box.midY - piece.box.midY) < min(anchor.box.height, piece.box.height) * 0.5 {
+                rows[rows.count - 1].append(piece)
+            } else {
+                rows.append([piece])
+            }
         }
+        return rows.map { $0.sorted { $0.box.minX < $1.box.minX } }
     }
 
-    private static let log = Logger(subsystem: "local.snimok", category: "ocr")
+    static func text(_ pieces: [TextPiece]) -> String {
+        rows(pieces).map { $0.map(\.text).joined(separator: " ") }.joined(separator: "\n")
+    }
+
+    static let log = Logger(subsystem: "local.snimok", category: "ocr")
     /// Запросы идут по одному: параллельная подготовка модели только мешает сама себе.
     private static let lock = NSLock()
 
-    static func pass(_ image: CGImage) throws -> String {
+    /// Один проход по готовой картинке. Места — доли картинки, ноль слева снизу, как у Vision.
+    static func pass(_ image: CGImage) throws -> [(text: String, box: CGRect, confidence: Float)] {
         try lock.withLock {
             try retrying { attempt in try perform(image, onCPU: attempt == 2) }
         }
@@ -74,7 +76,7 @@ enum OCR {
         return try work(2)
     }
 
-    private static func perform(_ image: CGImage, onCPU: Bool) throws -> String {
+    private static func perform(_ image: CGImage, onCPU: Bool) throws -> [(text: String, box: CGRect, confidence: Float)] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = languages
@@ -87,61 +89,8 @@ enum OCR {
             }
         }
         try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-        return layout(request.results ?? [])
-    }
-
-    /// Увеличивает картинку и добавляет поля цвета фона.
-    static func prepare(_ image: CGImage, scale requested: CGFloat) -> CGImage? {
-        let longest = CGFloat(max(image.width, image.height))
-        let scale = max(min(requested, 8000 / longest), 0.1)
-        let pad: CGFloat = 60
-        let w = CGFloat(image.width) * scale, h = CGFloat(image.height) * scale
-        guard let ctx = CGContext.bitmap(Int(w + pad * 2), Int(h + pad * 2)) else { return nil }
-        ctx.setFillColor(background(of: image))
-        ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
-        ctx.interpolationQuality = .high
-        ctx.draw(image, in: CGRect(x: pad, y: pad, width: w, height: h))
-        return ctx.makeImage()
-    }
-
-    /// Самый частый цвет по краям картинки.
-    static func background(of image: CGImage) -> CGColor {
-        let n = 64
-        var px = [UInt8](repeating: 0, count: n * n * 4)
-        px.withUnsafeMutableBytes { buf in
-            let ctx = CGContext.bitmap(n, n, data: buf.baseAddress, bytesPerRow: n * 4)
-            ctx?.interpolationQuality = .none
-            ctx?.draw(image, in: CGRect(x: 0, y: 0, width: n, height: n))
+        return (request.results ?? []).compactMap { found in
+            found.topCandidates(1).first.map { ($0.string, found.boundingBox, $0.confidence) }
         }
-        var count: [Int: (Int, Int)] = [:]
-        for y in 0..<n {
-            for x in 0..<n where x == 0 || y == 0 || x == n - 1 || y == n - 1 {
-                let i = (y * n + x) * 4
-                let key = Int(px[i] >> 4) << 8 | Int(px[i + 1] >> 4) << 4 | Int(px[i + 2] >> 4)
-                count[key] = ((count[key]?.0 ?? 0) + 1, i)
-            }
-        }
-        let i = count.values.max { $0.0 < $1.0 }!.1
-        return CGColor(colorSpace: .standard, components: [
-            CGFloat(px[i]) / 255, CGFloat(px[i + 1]) / 255, CGFloat(px[i + 2]) / 255, 1])!
-    }
-
-    /// Собирает найденные куски в строки: сверху вниз, слева направо.
-    private static func layout(_ found: [VNRecognizedTextObservation]) -> String {
-        let items = found.compactMap { o in
-            o.topCandidates(1).first.map { (text: $0.string, box: o.boundingBox) }
-        }.sorted { $0.box.midY > $1.box.midY }
-        var rows: [[(text: String, box: CGRect)]] = []
-        for item in items {
-            if let anchor = rows.last?.first,
-               abs(anchor.box.midY - item.box.midY) < min(anchor.box.height, item.box.height) * 0.5 {
-                rows[rows.count - 1].append(item)
-            } else {
-                rows.append([item])
-            }
-        }
-        return rows.map { row in
-            row.sorted { $0.box.minX < $1.box.minX }.map(\.text).joined(separator: " ")
-        }.joined(separator: "\n")
     }
 }

@@ -86,7 +86,7 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         let full = try await Capture.image(of: screen), scale = screen.backingScaleFactor
         check("весь экран", full.width == Int(screen.frame.width * scale) && full.height == Int(screen.frame.height * scale),
               "\(full.width)×\(full.height), \(Int(Date().timeIntervalSince(started) * 1000)) мс")
-        let text = try await Task.detached { try OCR.recognize(first) }.value
+        let text = try await Task.detached { OCR.text(try OCR.recognize(first)) }.value
         check("OCR с экрана", text.contains("Строка 0 проверка Save") && text.contains("Строка 5 проверка Save"),
               text.replacingOccurrences(of: "\n", with: " | ").prefix(160).description)
     }

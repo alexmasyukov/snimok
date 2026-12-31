@@ -18,15 +18,10 @@ extension SelfTest {
         for format in VideoOptions.Format.allCases { for codec in VideoOptions.Codec.allCases { for quality in VideoOptions.Quality.allCases {
             let options = VideoOptions(format: format, codec: codec, quality: quality, fps: 60)
             let url = out.appendingPathComponent("video-\(codec)-\(quality).\(format)")
-            let done = DispatchSemaphore(value: 0)
-            // Пишется до сигнала, читается после него.
-            nonisolated(unsafe) var result = (ok: false, info: "")
-            Task.detached {
-                do { result = try await stillVideo(url, options) } catch { result.info = "\(error)" }
-                done.signal()
+            let (ok, info) = wait { () -> (Bool, String) in
+                do { return try await stillVideo(url, options) } catch { return (false, "\(error)") }
             }
-            done.wait()
-            check("видео \(format) \(codec) \(quality)", result.ok, result.info)
+            check("видео \(format) \(codec) \(quality)", ok, info)
         } } }
     }
 
