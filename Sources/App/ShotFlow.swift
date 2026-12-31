@@ -1,7 +1,7 @@
 import AppKit
 import os
 
-/// Скриншот от хоткея до результата: оверлей → область → копирование, файл, текст, прокрутка или видео.
+/// Скриншот от хоткея до результата: оверлей → область → копирование, файл, текст, таблица, прокрутка или видео.
 @MainActor
 final class ShotFlow {
     private var overlay: Overlay?
@@ -27,6 +27,7 @@ final class ShotFlow {
         CATransaction.flush()
         log.notice("overlay shown \(Self.ms(since: pressed)) ms after key press")
         DispatchQueue.main.async { shown.prepareToolbars() }
+        if action == .table { TableFlow.prepare() }
         Task {
             do {
                 try await shown.load()
@@ -56,6 +57,7 @@ final class ShotFlow {
             guard let area else { return }
             switch action {
             case .ocr: image.map(TextFlow.copyText)
+            case .table: image.map(TableFlow.copyTable)
             case .scroll: startScroll(screen, area)
             case .video: onVideoArea(screen, area)
             case .area, .screen, .videoScreen: break

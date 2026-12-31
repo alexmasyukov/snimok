@@ -4,16 +4,22 @@ import AppKit
 extension SelfTest {
     static func recognition() {
         struct Broken: Error {}
-        var tries: [Int] = []
-        let value = try? OCR.retrying(pause: 0) { n -> String in
-            tries.append(n)
-            if n < 2 { throw Broken() }
-            return "готово"
+        var tries: [Bool] = []
+        func failing(times: Int) -> String? {
+            tries = []
+            return try? OCR.retrying(pause: times < 2 ? 5 : 0) { onCPU in
+                tries.append(onCPU)
+                if tries.count <= times { throw Broken() }
+                return "готово"
+            }
         }
-        check("OCR: два сбоя подряд не мешают", value == "готово" && tries == [0, 1, 2])
+        let failed = Date()
+        check("OCR: после сбоя движка сразу идёт на процессор", failing(times: 1) == "готово" && tries == [false, true]
+                && Date().timeIntervalSince(failed) < 1)
+        check("OCR: два сбоя подряд не мешают", failing(times: 2) == "готово" && tries == [false, true, false])
         check("OCR: постоянная ошибка не прячется", (try? OCR.retrying(pause: 0) { _ -> String in throw Broken() }) == nil)
         let started = Date()
-        wait { await Recognizer.warmUp() } as Void
+        Recognizer.warmUp()
         print("      прогрев: \(String(format: "%.1f", Date().timeIntervalSince(started))) с")
         for (text, size) in [("Ок", 11), ("Нет", 11), ("Save", 11), ("npm run build", 11), ("Ошибка 404: страница не найдена", 13)] as [(String, CGFloat)] {
             for dark in [false, true] {

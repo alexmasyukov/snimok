@@ -9,8 +9,11 @@ struct Table: Equatable {
         let filled = cells.filter { $0.contains { !$0.isEmpty } }
         let width = filled.map(\.count).max() ?? 0
         let columns = (0..<width).filter { c in filled.contains { c < $0.count && !$0[c].isEmpty } }
-        rows = Self.fixingDigits(filled.map { row in columns.map { $0 < row.count ? row[$0].joiningSign : "" } })
+        rows = Self.fixingDigits(filled.map { row in columns.map { $0 < row.count ? Self.joiningSign(row[$0]) : "" } })
     }
+
+    /// Знак перед числом движок отрывает: «- 5» — это «-5».
+    private static func joiningSign(_ text: String) -> String { text.replacing(/^([-–−+]) (?=\d)/) { String($0.1) } }
 
     /// Одинокая буква «О» в столбце с числами — это ноль.
     private static func fixingDigits(_ rows: [[String]]) -> [[String]] {
@@ -25,29 +28,19 @@ struct Table: Equatable {
 
     var width: Int { rows.first?.count ?? 0 }
 
-    /// Две колонки статьи или меню рядом с текстом тоже стоят ровно, но таблицей не являются:
-    /// длинные строки у них почти во всех столбцах.
-    var looksLikeProse: Bool {
-        let long = (0..<width).count { c in
-            let lengths = rows.map { $0[c].count }.filter { $0 > 0 }
-            return !lengths.isEmpty && lengths.reduce(0, +) / lengths.count > 30
-        }
-        return long > 0 && long >= width - 1
-    }
-
     /// Для Excel, Numbers и простого текста.
     var tsv: String { rows.map { $0.joined(separator: "\t") }.joined(separator: "\n") }
 
     /// Для «Заметок», Word и почты.
-    var html: String {
+    static func html(_ tables: [Table]) -> String { "<meta charset=\"utf-8\">" + tables.map(\.html).joined(separator: "<br>") }
+
+    private var html: String {
         "<table border=\"1\">" + rows.map { row in
-            "<tr>" + row.map { "<td>\($0.escapedForHTML)</td>" }.joined() + "</tr>"
+            "<tr>" + row.map { "<td>\(Self.escaped($0))</td>" }.joined() + "</tr>"
         }.joined() + "</table>"
     }
-}
 
-extension String {
-    var escapedForHTML: String {
-        replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+    private static func escaped(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
     }
 }

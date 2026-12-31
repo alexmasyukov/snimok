@@ -5,7 +5,7 @@ import AppKit
 enum SelfTest {
     private static var failures = 0
 
-    /// Части независимы: `--part editor|scroll|ocr|video` запускает одну.
+    /// Части независимы: `--part editor|scroll|ocr|tables|video` запускает одну.
     private static let parts: [(name: String, run: @MainActor (URL) -> Void)] = [
         ("editor", { out in
             editor(out)
@@ -16,8 +16,8 @@ enum SelfTest {
             recognition()
             shortText()
             codes()
-            tables()
         }),
+        ("tables", { _ in tables() }),
         ("video", video),
     ]
 

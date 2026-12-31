@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Готовит заранее всё, чего иначе ждал бы первый снимок.
     private func warmUp() {
-        Task.detached(priority: .utility) { await Recognizer.warmUp() }
+        Task.detached(priority: .utility) { Recognizer.warmUp() }
         if ScreenAccess.isGranted { Overlay.warmUp() }
         prepareCapture()
         NotificationCenter.default.addObserver(self, selector: #selector(prepareCapture),
@@ -45,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if action.isVideo, video.stop() { return }
         guard !shots.isPicking else { return }
         if action.isVideo, video.confirm(action) { return }
+        if action == .table, !TableFlow.isSupported { return Toast.error("Таблицы распознаются начиная с macOS 26") }
         guard ScreenAccess.check() else { return }
         if action == .videoScreen { video.offer(.current, area: nil) } else { shots.start(action, pressed: pressed) }
     }
