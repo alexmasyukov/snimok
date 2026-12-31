@@ -4,7 +4,7 @@
 # ./build.sh release  собрать build/release/Snimok-<версия>.zip для публикации
 set -euo pipefail
 cd "${0:A:h}"
-VERSION="1.3.0"
+VERSION="1.3.1"
 MODE="${1:-}"
 OUT="build"
 [[ "$MODE" == release ]] && OUT="build/release"
