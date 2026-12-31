@@ -65,6 +65,7 @@ final class Toolbar: NSObject {
         toolButtons = Self.mainTools.map {
             let b = Self.button($0.symbol, $0.title)
             b.tag = $0.rawValue
+            if $0 == .pixelate { b.image = Self.mosaic }
             return b
         }
         current = Swatch(color: canvas.color, side: 28)
@@ -203,6 +204,24 @@ final class Toolbar: NSObject {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip) ?? NSImage()
         return image.withSymbolConfiguration(.init(pointSize: 15, weight: .bold)) ?? image
     }
+
+    /// Мозаика из клеток разной плотности, как замыленная картинка. В SF Symbols похожего значка нет.
+    private static let mosaic: NSImage = {
+        let cells: [[CGFloat]] = [[1, 0.35, 0.75, 0.15], [0.25, 0.85, 0.4, 1], [0.7, 0.15, 1, 0.45], [0.35, 1, 0.25, 0.8]]
+        let image = NSImage(size: CGSize(width: 18, height: 18), flipped: false) { rect in
+            NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 3, yRadius: 3).addClip()
+            for (y, row) in cells.enumerated() {
+                for (x, alpha) in row.enumerated() {
+                    NSColor(white: 0, alpha: alpha).setFill()
+                    CGRect(x: 1 + x * 4, y: 1 + y * 4, width: 4, height: 4).fill()
+                }
+            }
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = Tool.pixelate.title
+        return image
+    }()
 
     private static func button(_ symbol: String, _ tip: String) -> NSButton {
         let b = NSButton(image: image(symbol, tip), target: nil, action: nil)
