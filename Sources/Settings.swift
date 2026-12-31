@@ -39,9 +39,13 @@ final class Settings: ObservableObject {
         set { defaults.set(newValue, forKey: "colorIndex") }
     }
     /// Размер панелей редактора, 1 — исходный.
-    var panelScale: CGFloat {
-        get { defaults.object(forKey: "panelScale") as? CGFloat ?? 1.2 }
-        set { defaults.set(newValue, forKey: "panelScale") }
+    var panelScale: Double {
+        get { defaults.object(forKey: "panelScale") as? Double ?? 1.2 }
+        set {
+            objectWillChange.send()
+            let k = min(max(newValue, Toolbar.scales.lowerBound), Toolbar.scales.upperBound)
+            defaults.set((k * 20).rounded() / 20, forKey: "panelScale")
+        }
     }
     var lineWidth: CGFloat {
         get { defaults.object(forKey: "lineWidth") as? CGFloat ?? 4 }
@@ -77,14 +81,8 @@ struct SettingsView: View {
                 Toggle("Масштабировать для Retina", isOn: $settings.downscaleRetina)
                     .help("Картинка получается того же размера, что на экране: пикселей по ширине и высоте вдвое меньше")
             }
-            Section("Уведомления") {
-                LabeledContent {
-                    PlacePicker(place: $settings.toastPlace)
-                } label: {
-                    Text("Где показывать")
-                    Text(settings.toastPlace.title)
-                }
-            }
+            panels
+            notifications
             Section {
                 Toggle("Запускать при входе в систему", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in
@@ -99,8 +97,30 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440, height: 620)
+        .frame(width: 440, height: 800)
         .onDisappear { stop() }
+    }
+
+    private var panels: some View {
+        let percent = Int((settings.panelScale * 100).rounded())
+        return Section("Панели") {
+            LabeledContent("Размер") {
+                Slider(value: $settings.panelScale, in: Toolbar.scales).frame(width: 200)
+                Text("\(percent)%").monospacedDigit().frame(width: 44, alignment: .trailing)
+            }
+            PanelSample(scale: settings.panelScale).frame(maxWidth: .infinity).frame(height: 76)
+        }
+    }
+
+    private var notifications: some View {
+        Section("Уведомления") {
+            LabeledContent {
+                PlacePicker(place: $settings.toastPlace)
+            } label: {
+                Text("Где показывать")
+                Text(settings.toastPlace.title)
+            }
+        }
     }
 
     private func start(_ action: Action) {
@@ -146,7 +166,33 @@ struct SettingsView: View {
     }
 }
 
-/// Экран в миниатюре: точка — место уведомления. По клику там сразу появляется пример.
+/// Настоящая панель в натуральную величину, только без действий.
+struct PanelSample: NSViewRepresentable {
+    let scale: CGFloat
+
+    final class Holder: NSView {
+        let bar = Toolbar.sample()
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func layout() {
+            super.layout()
+            bar.setFrameOrigin(CGPoint(x: ((bounds.width - bar.frame.width) / 2).rounded(),
+                                       y: ((bounds.height - bar.frame.height) / 2).rounded()))
+        }
+    }
+
+    func makeNSView(context: Context) -> Holder {
+        let holder = Holder()
+        holder.addSubview(holder.bar)
+        return holder
+    }
+
+    func updateNSView(_ holder: Holder, context: Context) {
+        holder.bar.resize(scale)
+        holder.needsLayout = true
+    }
+}
+
+/// Экран в миниатюре: точка — место уведомления. По клику пример переезжает туда.
 struct PlacePicker: View {
     @Binding var place: Toast.Place
     private let size = CGSize(width: 208, height: 130)
@@ -159,7 +205,7 @@ struct PlacePicker: View {
             ForEach(Toast.Place.allCases, id: \.self) { p in
                 Button {
                     place = p
-                    Toast.show("Уведомления будут здесь")
+                    Toast.showPreview()
                 } label: {
                     Capsule()
                         .fill(p == place ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))

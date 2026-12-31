@@ -42,10 +42,23 @@ enum Toast {
 
     private static var panel: NSPanel?
     static var frame: CGRect? { panel?.frame }
+    private(set) static var text = ""
+    static let previewText = "Уведомления будут здесь"
+
+    /// Пока открыты настройки, на выбранном месте постоянно висит пример.
+    static var isPreviewing = false {
+        didSet { isPreviewing ? showPreview() : hide() }
+    }
+
+    static func showPreview() { show(previewText, seconds: .infinity) }
+
+    /// Возвращает пример после съёмки, если его место не занято настоящим сообщением.
+    static func resumePreview() { if isPreviewing, panel == nil { showPreview() } }
 
     static func show(_ title: String, detail: String = "", symbol: String = "checkmark.circle.fill",
                      seconds: Double? = nil) {
         panel?.orderOut(nil)
+        text = title
         let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         icon.contentTintColor = .white
         icon.symbolConfiguration = .init(pointSize: 18, weight: .medium)
@@ -88,10 +101,12 @@ enum Toast {
         p.setFrameOrigin(Settings.shared.toastPlace.origin(size, in: area))
         p.orderFrontRegardless()
         panel = p
-        DispatchQueue.main.asyncAfter(deadline: .now() + (seconds ?? (detail.isEmpty ? 1.6 : 3))) { [weak p] in
+        let life = seconds ?? (detail.isEmpty ? 1.6 : 3)
+        guard life.isFinite else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + life) { [weak p] in
             guard let p, p === panel else { return }
-            p.orderOut(nil)
-            panel = nil
+            hide()
+            resumePreview()
         }
     }
 

@@ -21,7 +21,7 @@ final class Toolbar: NSObject {
     private let swatches = Toolbar.colors.map { Swatch(color: $0, side: 24) }
     private let current: Swatch
     private let more = IconButton("ellipsis", "Ещё")
-    private let gear = IconButton("gearshape.fill", "Настройки")
+    private let gear = IconButton("gearshape", "Настройки")
     private let retina = CheckRow("Масштабировать для Retina",
                                   tip: "Картинка получается того же размера, что на экране: пикселей по ширине и высоте вдвое меньше")
     private let undoButton = IconButton("arrow.uturn.backward", "Отменить (⌘Z)")
@@ -99,13 +99,20 @@ final class Toolbar: NSObject {
         width.show(canvas.lineWidth, "\(Int(canvas.lineWidth.rounded()))")
     }
 
+    /// Кусок панели для настроек: помещается в окно даже при 200%.
+    static func sample() -> Bar {
+        let icons = [Tool.arrow, .rect, .text, .pixelate].map { IconButton($0.symbol, "") }
+        icons[0].isOn = true
+        return Bar(icons + [Swatch(color: colors[0], side: 28), IconButton("gearshape", "")])
+    }
+
     // MARK: Размер
 
     /// Сама выпадашка меняется только в конце, иначе ползунок уезжал бы из-под мыши.
     func setScale(_ k: CGFloat, finished: Bool) {
-        let k = (min(max(k, Self.scales.lowerBound), Self.scales.upperBound) * 20).rounded() / 20
-        let changed = k != Settings.shared.panelScale
+        let old = Settings.shared.panelScale
         Settings.shared.panelScale = k
+        let k = Settings.shared.panelScale, changed = k != old
         showScale()
         if changed { [tools, actions, palette].forEach { $0.resize(k) } }
         if finished { options.resize(k) }

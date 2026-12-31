@@ -90,12 +90,9 @@ final class IconButton: NSButton, Scalable {
     private var k: CGFloat = 1
 
     var symbol: String { didSet { if symbol != oldValue { updateImage() } } }
-    var isOn = false {
-        didSet {
-            contentTintColor = isOn ? .controlAccentColor : Self.idle
-            layer?.backgroundColor = isOn ? NSColor.controlAccentColor.withAlphaComponent(0.15).cgColor : nil
-        }
-    }
+    var isOn = false { didSet { paint() } }
+    override var isEnabled: Bool { didSet { paint() } }
+    private(set) var hover: Hover!
 
     init(_ symbol: String, _ tip: String, tag: Int = 0) {
         self.symbol = symbol
@@ -109,10 +106,29 @@ final class IconButton: NSButton, Scalable {
         wantsLayer = true
         contentTintColor = Self.idle
         side = ScalableSize(self, 28, 28)
+        hover = Hover(self) { [weak self] in self?.paint() }
         updateImage()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private func paint() {
+        contentTintColor = isOn ? .controlAccentColor : Self.idle
+        let shade = isEnabled ? hover?.shade ?? 0 : 0
+        layer?.backgroundColor = isOn ? NSColor.controlAccentColor.withAlphaComponent(0.15 + shade).cgColor
+            : NSColor(white: 0, alpha: shade).cgColor
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func viewDidHide() { super.viewDidHide(); hover.sync() }
+
+    // Возвращается, когда кнопку отпустили или закрылось её меню.
+    override func mouseDown(with event: NSEvent) {
+        hover.isDown = true
+        super.mouseDown(with: event)
+        hover.isDown = false
+        hover.sync()
+    }
 
     // Иначе высота кнопки зависит от формы значка.
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
@@ -159,11 +175,13 @@ final class Swatch: NSView, Scalable {
     var color: NSColor { didSet { if color != oldValue { needsDisplay = true } } }
     var onClick: (() -> Void)?
     var isOn = false { didSet { if isOn != oldValue { needsDisplay = true } } }
+    private(set) var hover: Hover!
 
     init(color: NSColor, side length: CGFloat) {
         self.color = color
         super.init(frame: .zero)
         side = ScalableSize(self, length, length)
+        hover = Hover(self) { [weak self] in self?.needsDisplay = true }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -175,9 +193,23 @@ final class Swatch: NSView, Scalable {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func mouseDown(with event: NSEvent) {
+        hover.isDown = true
+        onClick?()
+    }
+    override func mouseUp(with event: NSEvent) {
+        hover.isDown = false
+        hover.sync()
+    }
+    override func viewDidHide() {
+        super.viewDidHide()
+        hover.isDown = false
+        hover.sync()
+    }
 
     override func draw(_ dirtyRect: NSRect) {
+        NSColor(white: 0, alpha: hover.shade).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 5 * k, yRadius: 5 * k).fill()
         let inset = (bounds.width - 15 * k) / 2
         let dot = NSBezierPath(ovalIn: bounds.insetBy(dx: inset, dy: inset))
         color.setFill()
@@ -244,19 +276,40 @@ final class SliderRow: NSStackView, Scalable {
 
 /// Строка выпадашки с галочкой.
 final class CheckRow: NSButton, Scalable {
+    private(set) var hover: Hover!
+    private let glow = CALayer()
+
     init(_ title: String, tip: String) {
         super.init(frame: .zero)
         setButtonType(.switch)
         self.title = title
         toolTip = tip
         refusesFirstResponder = true
+        wantsLayer = true
+        layer?.addSublayer(glow)
+        hover = Hover(self) { [weak self] in
+            guard let self else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            glow.frame = bounds.insetBy(dx: -5, dy: -3)
+            glow.backgroundColor = NSColor(white: 0, alpha: hover.shade).cgColor
+            CATransaction.commit()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func viewDidHide() { super.viewDidHide(); hover.sync() }
+    override func mouseDown(with event: NSEvent) {
+        hover.isDown = true
+        super.mouseDown(with: event)
+        hover.isDown = false
+        hover.sync()
+    }
 
     func resize(_ k: CGFloat) {
+        glow.cornerRadius = 5 * k
         controlSize = k < 1.4 ? .regular : .large
         font = .systemFont(ofSize: 12 * k, weight: .medium)
     }

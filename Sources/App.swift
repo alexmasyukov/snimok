@@ -3,7 +3,7 @@ import os
 import SwiftUI
 import UniformTypeIdentifiers
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem!
     private var overlay: Overlay?
     private var scroll: ScrollCapture?
@@ -82,12 +82,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             w.title = "Настройки"
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
+            w.delegate = self
             w.center()
             settingsWindow = w
         }
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
+        Toast.isPreviewing = true
     }
+
+    func windowWillClose(_ notification: Notification) { Toast.isPreviewing = false }
 
     @objc private func quit() { NSApp.terminate(nil) }
 
@@ -154,15 +158,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func closeOverlay() {
         overlay?.close()
         overlay = nil
+        Toast.resumePreview()
     }
 
     private func startScroll(_ screen: NSScreen, _ rect: CGRect) {
         guard rect.width >= 64, rect.height >= 100 else {
             return Toast.error("Область слишком маленькая для прокрутки")
         }
+        Toast.hide()
         scroll = ScrollCapture(screen: screen, rect: rect) { [weak self] image in
             guard let self else { return }
             scroll = nil
+            Toast.resumePreview()
             if let image { openDocument(image, scale: screen.backingScaleFactor) }
         }
     }

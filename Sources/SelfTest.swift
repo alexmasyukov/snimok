@@ -70,14 +70,23 @@ enum SelfTest {
         let top = Toast.Place.topLeft.origin(size, in: area), bottom = Toast.Place.bottomRight.origin(size, in: area)
         check("верх и низ не перепутаны", top == CGPoint(x: -276, y: 966) && bottom == CGPoint(x: 1004, y: 94), "\(top) \(bottom)")
 
-        let view = NSHostingView(rootView: SettingsView())
-        view.frame = CGRect(origin: .zero, size: view.fittingSize)
-        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.contentView = view
-        RunLoop.main.run(until: Date() + 0.5)
-        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return check("окно настроек", false) }
-        view.cacheDisplay(in: view.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("settings.png"))
+        let saved = UserDefaults.standard.object(forKey: "panelScale")
+        defer { UserDefaults.standard.set(saved, forKey: "panelScale") }
+        for k in [1.2, 2.0] {
+            Settings.shared.panelScale = k
+            let view = NSHostingView(rootView: SettingsView())
+            view.frame = CGRect(origin: .zero, size: view.fittingSize)
+            let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.contentView = view
+            RunLoop.main.run(until: Date() + 0.4)
+            func bars(_ v: NSView) -> [Bar] { v.subviews.flatMap { ($0 as? Bar).map { [$0] } ?? bars($0) } }
+            let bar = bars(view).first
+            check("образец панели \(Int(k * 100))% помещается в настройках",
+                  bar.map { $0.superview!.bounds.contains($0.frame) } ?? false, "\(bar?.frame ?? .zero)")
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return check("окно настроек", false) }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("settings-\(Int(k * 100)).png"))
+        }
     }
 
     // MARK: Редактор
@@ -271,6 +280,33 @@ enum SelfTest {
         shoot("options.png")
         let cells = buttons(bar.tools).map(\.frame.size)
         check("кнопки ровные и не вылезают", cells.allSatisfy { abs($0.width - $0.height) <= 1 && $0.height < bar.tools.frame.height }, "\(Set(cells.map { "\($0)" }))")
+        // Подсветка под мышью: события приходят так же, как от системы, через зоны слежения.
+        func hover(_ v: NSView, _ over: Bool) {
+            let e = event(.mouseMoved, 0, 0)
+            for case let h as Hover in v.trackingAreas.map(\.owner) { over ? h.mouseEntered(e) : h.mouseExited(e) }
+        }
+        func shade(_ v: NSView) -> CGFloat { v.layer?.backgroundColor?.alpha ?? 0 }
+        let row = buttons(bar.tools).compactMap { $0 as? IconButton }
+        let plain = row.first { !$0.isOn && $0.isEnabled }!, chosen = row.first { $0.isOn && $0.isEnabled }!
+        let before = (shade(plain), shade(chosen))
+        hover(chosen, true)
+        let chosenOver = shade(chosen)
+        hover(plain, true)
+        check("под мышью кнопка подсвечена, и только одна", before.0 == 0 && shade(plain) > 0 && chosenOver > before.1 && shade(chosen) == before.1,
+              "\(before) → \(shade(plain)), \(chosenOver)")
+        plain.isEnabled = false
+        check("неактивная кнопка не подсвечивается", shade(plain) == 0)
+        plain.isEnabled = true
+        if let box = buttons(bar.options).first(where: { $0 is CheckRow }) {
+            shoot("hover-button.png")
+            hover(box, true)
+            shoot("hover-check.png")
+            hover(box, false)
+        }
+        bar.hide()
+        check("спрятанная панель не остаётся подсвеченной", row.allSatisfy { !$0.hover.isOver })
+        bar.place(around: canvas.selection!, in: size)
+        bar.toggle(bar.options)
         let check2x = buttons(bar.options).first { $0 is CheckRow }
         check2x?.performClick(nil)
         let small = Output.finalize(final, scale: 2)

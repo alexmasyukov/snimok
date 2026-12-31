@@ -55,7 +55,17 @@ final class LiveTest: NSObject, NSApplicationDelegate {
             let f = Toast.frame ?? .zero
             if f.isEmpty || !area.contains(f) || f.origin != p.origin(f.size, in: area) { wrong.append("\(p) \(f)") }
         }
+        Settings.shared.toastPlace = .top
+        Toast.isPreviewing = true
+        Toast.show("Проверка", seconds: 0.1)
+        try await Task.sleep(for: .milliseconds(300))
+        let back = Toast.text == Toast.previewText
         Toast.hide()
+        let hidden = Toast.frame == nil
+        Toast.resumePreview()
+        let resumed = Toast.frame != nil
+        Toast.isPreviewing = false
+        check("пример уведомления висит, пока открыты настройки", back && hidden && resumed && Toast.frame == nil)
         Settings.shared.toastPlace = place
         check("уведомление встаёт в каждую из 8 точек", wrong.isEmpty, wrong.joined(separator: ", "))
 
@@ -159,6 +169,7 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         send(.leftMouseUp, x + 300, y + 350)
         canvas.editor?.insertText("Надпись\nвторая", replacementRange: NSRange(location: 0, length: 0))
         canvas.setTool(.move)
+        try await hoverWithRealMouse(window, screen: screen)
         guard let export = canvas.render() else { return check("экран совпадает с файлом", false, "нет картинки") }
         try await Task.sleep(for: .milliseconds(300))
         // Края с рамкой и ручками в сравнение не входят.
@@ -172,6 +183,41 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         for (name, image) in [("seen", seen), ("saved", saved)] {
             try? Output.png(image, scale: s)?.write(to: report.deletingLastPathComponent().appendingPathComponent("live-\(name).png"))
         }
+    }
+
+    /// Двигает настоящий указатель по кнопкам и возвращает его на место.
+    @MainActor
+    private func hoverWithRealMouse(_ window: NSWindow, screen: NSScreen) async throws {
+        func icons(_ v: NSView) -> [IconButton] { v.subviews.flatMap { ($0 as? IconButton).map { [$0] } ?? icons($0) } }
+        let all = icons(window.contentView!).filter { !$0.isHiddenOrHasHiddenAncestor && $0.isEnabled }
+        let top = NSScreen.screens[0].frame.height
+        // Перенос указателя сам событий не шлёт, поэтому движение досылается отдельно.
+        func warp(_ p: CGPoint) {
+            CGWarpMouseCursorPosition(CGPoint(x: p.x, y: top - p.y))
+            CGAssociateMouseAndMouseCursorPosition(1)
+            if CGPreflightPostEventAccess() {
+                CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: p.x, y: top - p.y),
+                        mouseButton: .left)?.post(tap: .cghidEventTap)
+            } else if let e = NSEvent.mouseEvent(with: .mouseMoved, location: window.convertPoint(fromScreen: p), modifierFlags: [],
+                                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                context: nil, eventNumber: 0, clickCount: 0, pressure: 0) {
+                NSApp.postEvent(e, atStart: false)
+            }
+        }
+        let home = NSEvent.mouseLocation
+        var wrong: [String] = []
+        for b in all {
+            let r = window.convertToScreen(b.convert(b.bounds, to: nil))
+            warp(CGPoint(x: r.midX, y: r.midY))
+            try await Task.sleep(for: .milliseconds(80))
+            if all.filter(\.hover.isOver) != [b] { wrong.append(b.toolTip ?? "?") }
+        }
+        warp(CGPoint(x: screen.frame.midX, y: screen.frame.midY))
+        try await Task.sleep(for: .milliseconds(80))
+        let left = all.filter(\.hover.isOver).count
+        warp(home)
+        check("кнопка под указателем подсвечивается", !all.isEmpty && wrong.isEmpty && left == 0,
+              "настоящие события: \(CGPreflightPostEventAccess()), кнопок \(all.count), мимо: \(wrong), осталось \(left)")
     }
 
     private final class Page: NSView {
