@@ -1,0 +1,83 @@
+import AppKit
+import ScreenCaptureKit
+
+extension NSScreen {
+    var displayID: CGDirectDisplayID {
+        deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID ?? 0
+    }
+
+    static var underMouse: NSScreen? {
+        screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? main
+    }
+}
+
+enum CaptureError: LocalizedError {
+    case noDisplay
+    var errorDescription: String? { "Не нашёл экран для съёмки" }
+}
+
+enum Capture {
+    /// Снимок экрана или его части. `rect` — в точках, от левого верхнего угла экрана.
+    /// Окна из `hidden` в кадр не попадают, как и всё приложение при `hidingSelf`.
+    static func image(of screen: NSScreen, rect: CGRect? = nil, hidingSelf: Bool = false,
+                      hidden: Set<CGWindowID> = []) async throws -> CGImage {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = content.displays.first(where: { $0.displayID == screen.displayID }) else {
+            throw CaptureError.noDisplay
+        }
+        let me = ProcessInfo.processInfo.processIdentifier
+        let exclude = hidingSelf || !hidden.isEmpty
+        // Прячем приложение целиком и возвращаем остальные его окна: так оверлей не попадёт
+        // в кадр, даже если система ещё не внесла его в список окон.
+        let visible = hidingSelf ? [] : content.windows.filter {
+            $0.owningApplication?.processID == me && !hidden.contains($0.windowID)
+        }
+        let filter = SCContentFilter(display: display,
+                                     excludingApplications: exclude ? content.applications.filter { $0.processID == me } : [],
+                                     exceptingWindows: exclude ? visible : [])
+        let config = SCStreamConfiguration()
+        let area = rect ?? CGRect(origin: .zero, size: screen.frame.size)
+        config.sourceRect = area
+        config.width = Int((area.width * screen.backingScaleFactor).rounded())
+        config.height = Int((area.height * screen.backingScaleFactor).rounded())
+        config.showsCursor = false
+        config.captureResolution = .best
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+}
+
+enum Output {
+    static func copy(_ image: CGImage, scale: CGFloat) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        if let data = png(image, scale: scale) { board.setData(data, forType: .png) }
+    }
+
+    static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    static func save(_ image: CGImage, scale: CGFloat, to folder: URL) throws -> URL {
+        guard let data = png(image, scale: scale) else { throw CocoaError(.fileWriteUnknown) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let base = "Снимок " + format.string(from: Date())
+        var url = folder.appendingPathComponent(base + ".png")
+        var n = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            url = folder.appendingPathComponent("\(base) (\(n)).png")
+            n += 1
+        }
+        try data.write(to: url, options: .withoutOverwriting)
+        return url
+    }
+
+    static func png(_ image: CGImage, scale: CGFloat) -> Data? {
+        let rep = NSBitmapImageRep(cgImage: image)
+        rep.size = NSSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+        return rep.representation(using: .png, properties: [:])
+    }
+}
