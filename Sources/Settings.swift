@@ -9,12 +9,14 @@ final class Settings: ObservableObject {
     /// Сохранять картинку размером как на экране, а не в полном разрешении Retina.
     @Published var downscaleRetina: Bool { didSet { defaults.set(downscaleRetina, forKey: "downscaleRetina") } }
     @Published var toastPlace: Toast.Place { didSet { defaults.set(toastPlace.rawValue, forKey: "toastPlace") } }
+    @Published var shutter: Shutter { didSet { defaults.set(shutter.rawValue, forKey: "shutter") } }
     /// Значок только в строке меню, без Dock.
     @Published var hidesDockIcon: Bool { didSet { defaults.set(hidesDockIcon, forKey: "hidesDockIcon") } }
     @Published private var hotKeys: [Action: HotKey] = [:]
 
     private init() {
         downscaleRetina = defaults.bool(forKey: "downscaleRetina")
+        shutter = defaults.string(forKey: "shutter").flatMap(Shutter.init) ?? .none
         hidesDockIcon = defaults.object(forKey: "hidesDockIcon") as? Bool ?? true
         toastPlace = defaults.string(forKey: "toastPlace").flatMap(Toast.Place.init) ?? .bottom
         folder = defaults.string(forKey: "folder").map { URL(fileURLWithPath: $0) }

@@ -97,7 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .copy, .save, .saveAs:
                 let image = canvas.render(), scale = canvas.imageScale
                 closeOverlay()
-                if let image { output(command, image, scale) } else { Toast.error("Не удалось собрать картинку") }
+                if let image { if output(command, image, scale) { Settings.shared.shutter.play() } } else { Toast.error("Не удалось собрать картинку") }
             }
         }
     }
@@ -117,7 +117,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             scroll = nil
             Toast.resumePreview()
-            if let image { openDocument(image, scale: screen.backingScaleFactor) }
+            guard let image else { return }
+            Settings.shared.shutter.play()
+            openDocument(image, scale: screen.backingScaleFactor)
         }
     }
 
@@ -128,12 +130,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .cancel: doc.window.close()
             case .ocr: canvas.croppedBase().map(self.recognize)
             case .picked: break
-            case .copy, .save, .saveAs: canvas.render().map { self.output(command, $0, scale) }
+            case .copy, .save, .saveAs: if let image = canvas.render() { output(command, image, scale) }
             }
         }, onClose: { [weak self] doc in self?.documents.removeAll { $0 === doc } }))
     }
 
-    private func output(_ command: CanvasCommand, _ original: CGImage, _ originalScale: CGFloat) {
+    /// Отдаёт `true`, если картинка скопирована или сохранена.
+    @discardableResult
+    private func output(_ command: CanvasCommand, _ original: CGImage, _ originalScale: CGFloat) -> Bool {
         let (image, scale) = Output.finalize(original, scale: originalScale)
         do {
             if command == .copy {
@@ -148,12 +152,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 panel.nameFieldStringValue = "Снимок.png"
                 NSApp.activate(ignoringOtherApps: true)
                 guard panel.runModal() == .OK, let url = panel.url,
-                      let data = Output.png(image, scale: scale) else { return }
+                      let data = Output.png(image, scale: scale) else { return false }
                 try data.write(to: url)
                 Toast.show("Сохранено", detail: url.path)
             }
+            return true
         } catch {
             Toast.error("Не удалось сохранить", error)
+            return false
         }
     }
 

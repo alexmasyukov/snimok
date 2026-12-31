@@ -70,6 +70,8 @@ enum SelfTest {
         let top = Toast.Place.topLeft.origin(size, in: area), bottom = Toast.Place.bottomRight.origin(size, in: area)
         check("верх и низ не перепутаны", top == CGPoint(x: -276, y: 966) && bottom == CGPoint(x: 1004, y: 94), "\(top) \(bottom)")
 
+        check("звуки скриншота на месте", Shutter.allCases.allSatisfy { ($0.sound != nil) == ($0 != .none) },
+              Shutter.allCases.filter { $0.sound == nil }.map(\.rawValue).joined(separator: ", "))
         let saved = UserDefaults.standard.object(forKey: "panelScale")
         defer { UserDefaults.standard.set(saved, forKey: "panelScale") }
         for k in [1.2, 2.0] {

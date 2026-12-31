@@ -4,7 +4,7 @@ import SwiftUI
 
 struct SettingsView: View {
     /// Размер, при котором всё видно без прокрутки.
-    static let size = CGSize(width: 440, height: 820)
+    static let size = CGSize(width: 440, height: 850)
 
     @ObservedObject var settings = Settings.shared
     @State private var recording: Action?
@@ -32,6 +32,10 @@ struct SettingsView: View {
                 }
                 Toggle("Масштабировать для Retina", isOn: $settings.downscaleRetina)
                     .help("Картинка получается того же размера, что на экране: пикселей по ширине и высоте вдвое меньше")
+                Picker("Звук при скриншоте", selection: $settings.shutter) {
+                    ForEach(Shutter.allCases) { Text($0.title).tag($0) }
+                }
+                .onChange(of: settings.shutter) { _, sound in sound.play() }
             }
             panels
             notifications

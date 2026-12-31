@@ -19,6 +19,7 @@
 | `Tray.swift`, `Dock.swift` | Значок и меню в строке меню; значок в Dock с главным меню |
 | `Settings.swift` | Настройки в UserDefaults (`local.snimok`) |
 | `SettingsWindow.swift`, `SettingsView.swift` | Окно настроек и его место; содержимое, образец панели, выбор места уведомлений |
+| `Shutter.swift` | Звук скриншота |
 | `FloatingPanel.swift` | Заготовка прозрачных панелей: оверлей, сообщения, прокрутка |
 | `Capture.swift` | `Capture` — съёмка экрана, `Output` — буфер, файл, уменьшение для Retina |
 | `Overlay.swift` | Прозрачные панели поверх экранов, расстановка панелей инструментов |
