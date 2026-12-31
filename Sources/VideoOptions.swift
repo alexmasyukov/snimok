@@ -40,9 +40,9 @@ struct VideoOptions: Codable, Equatable {
     var format = Format.mp4
     var codec = Codec.h264
     var quality = Quality.high
-    var fps = 60
+    var fps = 30
     var showsCursor = true
-    var showsClicks = false
+    var showsClicks = true
     var systemAudio = false
 
     /// Размер кадра в пикселях: чётный и посильный кодировщику. Низкое качество — без удвоения Retina.

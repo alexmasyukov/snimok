@@ -68,6 +68,18 @@ extension LiveTest {
             own.orderOut(nil)
             try? FileManager.default.removeItem(at: report.deletingLastPathComponent().appendingPathComponent("live-video"))
         }
+        var log: [String] = []
+        for key in ["\r", "\u{1b}"] {
+            let prompt = RecordPrompt(screen: screen, rect: rect, onStart: { log.append("старт") }, onCancel: { log.append("отмена") })
+            let panel = prompt.region!.controls
+            try await Task.sleep(for: .milliseconds(150))
+            if !log.isEmpty && key == "\r" || !panel.isVisible || !panel.isKeyWindow { log.append("панелька не ждёт") }
+            let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                                     context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: key == "\r" ? 36 : 53)!
+            NSApp.sendEvent(e)
+            if panel.isVisible { log.append("панелька осталась") }
+        }
+        check("запись ждёт кнопки, Enter начинает, Esc отменяет", log == ["старт", "отмена"], log.joined(separator: ", "))
         let plain = try await Capture.image(of: screen, rect: rect, hidingSelf: true)
 
         var options = VideoOptions()

@@ -20,6 +20,7 @@
 | `Settings.swift` | Настройки в UserDefaults (`local.snimok`) |
 | `SettingsWindow.swift`, `SettingsView.swift` | Окно настроек и его место; содержимое, образец панели, выбор места уведомлений |
 | `Recorder.swift`, `VideoWriter.swift` | Запись видео: поток ScreenCaptureKit и панелька; кодирование в файл |
+| `RecordPrompt.swift` | Панелька «Начать запись» после выбора области |
 | `VideoOptions.swift`, `VideoSettings.swift` | Настройки видео: формат, кодек, качество; вкладка в окне настроек |
 | `RegionPanels.swift` | Рамка и панелька с кнопками для прокрутки и записи |
 | `Shutter.swift` | Звук скриншота |

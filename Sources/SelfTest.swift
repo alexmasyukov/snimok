@@ -147,6 +147,12 @@ enum SelfTest {
             try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("recording.png"))
         }
         hud.close()
+        let prompt = RecordPrompt(screen: NSScreen.screens[0], rect: CGRect(x: 200, y: 200, width: 1280, height: 720), onStart: {}, onCancel: {})
+        if let v = prompt.region?.controls.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("record-prompt.png"))
+        }
+        prompt.close()
         for tab in SettingsView.Tab.allCases {
             let view = NSHostingView(rootView: SettingsView(tab: tab))
             view.frame = CGRect(origin: .zero, size: SettingsView.size)

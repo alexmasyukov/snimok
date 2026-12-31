@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = SettingsWindow()
     private var overlay: Overlay?
     private var scroll: ScrollCapture?
+    private var prompt: RecordPrompt?
     private var recorder: Recorder?
     private var quitting = false
     private var documents: [DocumentWindow] = []
@@ -54,6 +55,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Любой хоткей записи останавливает её, а скриншоты во время записи работают как обычно.
         if let recorder, action.isVideo { return recorder.finish() }
+        if let prompt, action.isVideo {
+            if action == .video { return prompt.start() }
+            prompt.close()
+            self.prompt = nil
+        }
         guard overlay == nil else { return }
         guard CGPreflightScreenCaptureAccess() else { return askForAccess() }
         Toast.hide()
@@ -96,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 closeOverlay()
                 if action == .ocr, let crop { recognize(crop) }
                 if action == .scroll, let rect { startScroll(screen, rect) }
-                if action == .video, let rect { record(screen, rect) }
+                if action == .video, let rect { offerRecording(screen, rect) }
             case .ocr:
                 let crop = canvas.croppedBase()
                 closeOverlay()
@@ -130,8 +136,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Запись области начинается только по кнопке, Enter или повторному хоткею.
+    private func offerRecording(_ screen: NSScreen, _ rect: CGRect) {
+        guard min(rect.width, rect.height) >= 64 else { return Toast.error("Область слишком маленькая для записи") }
+        prompt = RecordPrompt(screen: screen, rect: rect, onStart: { [weak self] in
+            self?.prompt = nil
+            self?.record(screen, rect)
+        }, onCancel: { [weak self] in self?.prompt = nil })
+    }
+
     private func record(_ screen: NSScreen, _ rect: CGRect?) {
-        if let rect, min(rect.width, rect.height) < 64 { return Toast.error("Область слишком маленькая для записи") }
         tray?.isRecording = true
         recorder = Recorder(screen: screen, rect: rect, options: Settings.shared.video, folder: Settings.shared.videoFolder) { [weak self] result, interrupted in
             guard let self else { return }
@@ -142,6 +156,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .success: Toast.error("Запись прервалась, снятое сохранено", interrupted)
             case .failure(let error): Toast.error("Видео не записалось", error)
             }
+            // Папка открывается с выделенным файлом.
+            if !quitting, case .success(let url) = result { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             if quitting { NSApp.reply(toApplicationShouldTerminate: true) }
         }
     }
