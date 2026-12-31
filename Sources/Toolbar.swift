@@ -44,8 +44,8 @@ final class Toolbar: NSObject {
     static let colors: [NSColor] = ([.systemRed, .systemOrange, .systemYellow, .systemGreen, .systemBlue,
                                      .systemPurple, .black, .white] as [NSColor])
         .map { $0.usingColorSpace(.sRGB)! }
-    private static let mainTools: [Tool] = [.arrow, .pen, .line, .rect, .ellipse, .text]
-    private static let rareTools: [Tool] = [.move, .marker, .pixelate]
+    private static let mainTools: [Tool] = [.arrow, .pen, .line, .rect, .ellipse, .text, .pixelate]
+    private static let rareTools: [Tool] = [.move, .marker]
     private static let idle = NSColor(white: 0.12, alpha: 1)
 
     let tools: Bar

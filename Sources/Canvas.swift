@@ -23,7 +23,7 @@ final class Canvas: NSView, NSTextViewDelegate {
 
     private(set) var selection: CGRect?
     private(set) var annotations: [Annotation] = []
-    private(set) var tool: Tool = .move
+    private(set) var tool = Settings.shared.tool
     private(set) var color: NSColor = .systemRed
     private(set) var lineWidth: CGFloat = 4
     private var selected: Int?
@@ -74,6 +74,7 @@ final class Canvas: NSView, NSTextViewDelegate {
     func setTool(_ new: Tool) {
         finishText()
         tool = new
+        Settings.shared.tool = new
         if new != .move { selected = nil }
         changed()
     }
@@ -114,7 +115,6 @@ final class Canvas: NSView, NSTextViewDelegate {
         annotations = []
         undoStack = []
         redoStack = []
-        tool = .move
         changed()
     }
 

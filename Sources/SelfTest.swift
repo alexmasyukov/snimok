@@ -63,7 +63,11 @@ enum SelfTest {
 
     private static func editor(_ out: URL) {
         let savedWidth = Settings.shared.lineWidth
-        defer { Settings.shared.lineWidth = savedWidth }
+        let savedTool = UserDefaults.standard.object(forKey: "tool")
+        defer {
+            Settings.shared.lineWidth = savedWidth
+            UserDefaults.standard.set(savedTool, forKey: "tool")
+        }
         let size = CGSize(width: 1100, height: 700)
         let image = picture(size, scale: 2) {
             for i in 0..<24 { write("Строка \(i): пример содержимого экрана, секрет 4815162342", 60, 20 + CGFloat(i) * 27, size: 16) }
@@ -92,6 +96,14 @@ enum SelfTest {
                                      charactersIgnoringModifiers: "ы", isARepeat: false, keyCode: UInt16(code))!
             if !canvas.performKeyEquivalent(with: e) { canvas.keyDown(with: e) }
         }
+
+        func fresh() -> Tool { Canvas(image: image, size: size, scale: 2, mode: .edit).tool }
+        UserDefaults.standard.removeObject(forKey: "tool")
+        check("по умолчанию стрелка", fresh() == .arrow)
+        canvas.setTool(.ellipse)
+        canvas.clearSelection()
+        check("инструмент запоминается", fresh() == .ellipse && canvas.tool == .ellipse)
+        canvas.setTool(.move)
 
         drag([(100, 100)])
         check("клик сам ничего не выделяет", canvas.selection == nil)
