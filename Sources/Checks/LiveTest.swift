@@ -55,7 +55,7 @@ final class LiveTest: NSObject, NSApplicationDelegate {
 
         let rect = CGRect(x: window.frame.minX, y: screen.frame.maxY - window.frame.maxY, width: size.width, height: size.height)
         let first = try await Capture.image(of: screen, rect: rect)
-        try await shots(screen, first)
+        try await shots(screen, first, rect: rect)
         try await stitching(screen, rect: rect, first: first, page: page, in: scroll)
         try await overlay(screen, rect: rect)
         try await earlyCommand(screen)
@@ -81,11 +81,17 @@ final class LiveTest: NSObject, NSApplicationDelegate {
               String(format: "главный поток занят %.1f мс, файлов %d", freed, files.count))
     }
 
-    private func shots(_ screen: NSScreen, _ first: CGImage) async throws {
+    private func shots(_ screen: NSScreen, _ first: CGImage, rect: CGRect) async throws {
         let started = Date()
         let full = try await Capture.image(of: screen), scale = screen.backingScaleFactor
         check("весь экран", full.width == Int(screen.frame.width * scale) && full.height == Int(screen.frame.height * scale),
               "\(full.width)×\(full.height), \(Int(Date().timeIntervalSince(started) * 1000)) мс")
+        // Мышью почти всегда попадаешь на половину точки, и система такой снимок сжимает и мылит.
+        for (dx, dy, w, h) in [(0.5, 0, 300, 200), (0, 0.5, 300, 200), (10.5, 10.5, 200.5, 150.5)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
+            let part = try await Capture.image(of: screen, rect: CGRect(x: rect.minX + dx, y: rect.minY + dy, width: w, height: h))
+            let exact = first.cropping(to: CGRect(x: dx * scale, y: dy * scale, width: w * scale, height: h * scale))!
+            check("область с края \(dx)×\(dy) точки чёткая", part.difference(from: exact, over: 0) == 0, "\(part.width)×\(part.height)")
+        }
         let text = try await Task.detached { OCR.text(try OCR.recognize(first)) }.value
         check("OCR с экрана", text.contains("Строка 0 проверка Save") && text.contains("Строка 5 проверка Save"),
               text.replacingOccurrences(of: "\n", with: " | ").prefix(160).description)

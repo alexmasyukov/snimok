@@ -21,6 +21,12 @@ extension CGImage {
         return Double(bad) / Double(a.count)
     }
 
+    /// Средняя яркость, 0…255.
+    var brightness: Double {
+        let px = rgba
+        return Double(stride(from: 1, to: px.count, by: 4).reduce(0) { $0 + Int(px[$1]) }) / Double(max(1, width * height))
+    }
+
     func write(to url: URL, scale: CGFloat = 2) { try? Output.png(self, scale: scale)?.write(to: url) }
 }
 

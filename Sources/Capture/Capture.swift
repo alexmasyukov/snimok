@@ -82,13 +82,19 @@ enum Capture {
     }
 
     private static func shoot(_ screen: NSScreen, _ rect: CGRect?, _ content: SCShareableContent, _ own: OwnWindows) async throws -> CGImage {
-        let area = rect ?? CGRect(origin: .zero, size: screen.frame.size)
+        let area = rect ?? CGRect(origin: .zero, size: screen.frame.size), scale = screen.backingScaleFactor
+        // Если край области попал на половину точки, система сжимает снимок и он выходит мутным.
+        // Поэтому снимается целое число точек, а лишний пиксель срезается.
+        let whole = area.integral
         let config = SCStreamConfiguration()
-        config.sourceRect = area
-        config.width = Int((area.width * screen.backingScaleFactor).rounded())
-        config.height = Int((area.height * screen.backingScaleFactor).rounded())
+        config.sourceRect = whole
+        config.width = Int((whole.width * scale).rounded())
+        config.height = Int((whole.height * scale).rounded())
         config.showsCursor = false
         config.captureResolution = .best
-        return try await SCScreenshotManager.captureImage(contentFilter: try filter(screen, content, own), configuration: config)
+        let image = try await SCScreenshotManager.captureImage(contentFilter: try filter(screen, content, own), configuration: config)
+        guard whole != area else { return image }
+        return image.cropping(to: CGRect(x: ((area.minX - whole.minX) * scale).rounded(), y: ((area.minY - whole.minY) * scale).rounded(),
+                                         width: (area.width * scale).rounded(), height: (area.height * scale).rounded())) ?? image
     }
 }

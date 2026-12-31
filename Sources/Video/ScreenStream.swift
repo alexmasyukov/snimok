@@ -42,7 +42,9 @@ final class ScreenStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(options.fps))
         config.queueDepth = 8
         config.pixelFormat = kCVPixelFormatType_32BGRA // щелчки система рисует только в этом формате
-        config.colorSpaceName = CGColorSpace.itur_709
+        // Не `itur_709`: у него другая кривая яркости, чем у метки в файле, и видео выходит светлее экрана.
+        // Из sRGB в цвет файла кадры точно переводит сам кодировщик.
+        config.colorSpaceName = CGColorSpace.sRGB
         config.showsCursor = options.showsCursor
         config.showMouseClicks = options.showsClicks
         config.capturesAudio = options.systemAudio
