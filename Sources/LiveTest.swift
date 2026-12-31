@@ -45,6 +45,20 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         try await Task.sleep(for: .milliseconds(600))
 
         let started = Date()
+        let place = Settings.shared.toastPlace
+        let area = (NSScreen.underMouse ?? screen).visibleFrame
+        var wrong: [String] = []
+        for p in Toast.Place.allCases {
+            Settings.shared.toastPlace = p
+            Toast.show("Проверка")
+            try await Task.sleep(for: .milliseconds(60))
+            let f = Toast.frame ?? .zero
+            if f.isEmpty || !area.contains(f) || f.origin != p.origin(f.size, in: area) { wrong.append("\(p) \(f)") }
+        }
+        Toast.hide()
+        Settings.shared.toastPlace = place
+        check("уведомление встаёт в каждую из 8 точек", wrong.isEmpty, wrong.joined(separator: ", "))
+
         let full = try await Capture.image(of: screen)
         let scale = screen.backingScaleFactor
         check("весь экран", full.width == Int(screen.frame.width * scale) && full.height == Int(screen.frame.height * scale),

@@ -215,13 +215,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let text = try await Task.detached(priority: .userInitiated) { try OCR.recognize(image) }.value
                 notice.cancel()
                 if text.isEmpty {
-                    Toast.show("Текст не найден", detail: "Буфер обмена не изменился", symbol: "text.magnifyingglass")
+                    Toast.show("Текст не распознан", symbol: "text.magnifyingglass")
                 } else {
                     Output.copy(text)
-                    Toast.show("Текст скопирован", detail: text)
+                    Toast.show("Текст распознан")
                 }
             } catch {
-                Toast.error("Распознавание сломалось", error)
+                Toast.error("Текст не распознан", error)
             }
         }
     }

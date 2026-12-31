@@ -9,10 +9,12 @@ final class Settings: ObservableObject {
     @Published var folder: URL { didSet { defaults.set(folder.path, forKey: "folder") } }
     /// Сохранять картинку размером как на экране, а не в полном разрешении Retina.
     @Published var downscaleRetina: Bool { didSet { defaults.set(downscaleRetina, forKey: "downscaleRetina") } }
+    @Published var toastPlace: Toast.Place { didSet { defaults.set(toastPlace.rawValue, forKey: "toastPlace") } }
     @Published private var hotKeys: [Action: HotKey] = [:]
 
     private init() {
         downscaleRetina = defaults.bool(forKey: "downscaleRetina")
+        toastPlace = defaults.string(forKey: "toastPlace").flatMap(Toast.Place.init) ?? .bottom
         folder = defaults.string(forKey: "folder").map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Screenshots")
@@ -38,7 +40,7 @@ final class Settings: ObservableObject {
     }
     /// Размер панелей редактора, 1 — исходный.
     var panelScale: CGFloat {
-        get { defaults.object(forKey: "panelScale") as? CGFloat ?? 1.25 }
+        get { defaults.object(forKey: "panelScale") as? CGFloat ?? 1.2 }
         set { defaults.set(newValue, forKey: "panelScale") }
     }
     var lineWidth: CGFloat {
@@ -75,6 +77,14 @@ struct SettingsView: View {
                 Toggle("Масштабировать для Retina", isOn: $settings.downscaleRetina)
                     .help("Картинка получается того же размера, что на экране: пикселей по ширине и высоте вдвое меньше")
             }
+            Section("Уведомления") {
+                LabeledContent {
+                    PlacePicker(place: $settings.toastPlace)
+                } label: {
+                    Text("Где показывать")
+                    Text(settings.toastPlace.title)
+                }
+            }
             Section {
                 Toggle("Запускать при входе в систему", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, on in
@@ -89,7 +99,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440, height: 440)
+        .frame(width: 440, height: 620)
         .onDisappear { stop() }
     }
 
@@ -133,5 +143,38 @@ struct SettingsView: View {
         panel.canCreateDirectories = true
         panel.directoryURL = settings.folder
         if panel.runModal() == .OK, let url = panel.url { settings.folder = url }
+    }
+}
+
+/// Экран в миниатюре: точка — место уведомления. По клику там сразу появляется пример.
+struct PlacePicker: View {
+    @Binding var place: Toast.Place
+    private let size = CGSize(width: 208, height: 130)
+    private let cell = CGSize(width: 52, height: 34)
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10).fill(.quaternary)
+            RoundedRectangle(cornerRadius: 10).strokeBorder(.tertiary)
+            ForEach(Toast.Place.allCases, id: \.self) { p in
+                Button {
+                    place = p
+                    Toast.show("Уведомления будут здесь")
+                } label: {
+                    Capsule()
+                        .fill(p == place ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                        .frame(width: p == place ? 36 : 10, height: p == place ? 14 : 10)
+                        .frame(width: cell.width, height: cell.height)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(p.title)
+                .accessibilityLabel(p.title)
+                .accessibilityAddTraits(p == place ? .isSelected : [])
+                .position(x: 4 + cell.width / 2 + (size.width - cell.width - 8) * p.unit.x,
+                          y: 4 + cell.height / 2 + (size.height - cell.height - 8) * p.unit.y)
+            }
+        }
+        .frame(width: size.width, height: size.height)
     }
 }

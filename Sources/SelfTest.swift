@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import SwiftUI
 
 /// Проверка без доступа к экрану: `Снимок --selftest <папка>`.
 enum SelfTest {
@@ -15,7 +16,7 @@ enum SelfTest {
         // Части независимы: `--part editor|scroll|ocr` запускает одну.
         let args = CommandLine.arguments
         let part = args.firstIndex(of: "--part").flatMap { args.count > $0 + 1 ? args[$0 + 1] : nil }
-        if part == nil || part == "editor" { editor(output) }
+        if part == nil || part == "editor" { editor(output); toasts(output) }
         if part == nil || part == "scroll" { stitching(output) }
         if part == nil || part == "ocr" { recognition() }
         print(failures == 0 ? "ALL OK" : "FAILED: \(failures)")
@@ -57,6 +58,26 @@ enum SelfTest {
 
     private static func save(_ image: CGImage, _ url: URL) {
         try? Output.png(image, scale: 2)?.write(to: url)
+    }
+
+    // MARK: Уведомления
+
+    private static func toasts(_ out: URL) {
+        let area = CGRect(x: -300, y: 70, width: 1728, height: 1010), size = CGSize(width: 400, height: 90)
+        let frames = Toast.Place.allCases.map { CGRect(origin: $0.origin(size, in: area), size: size) }
+        check("уведомления внутри экрана в 8 разных местах", frames.allSatisfy(area.contains)
+                && Set(frames.map { "\($0.origin)" }).count == 8)
+        let top = Toast.Place.topLeft.origin(size, in: area), bottom = Toast.Place.bottomRight.origin(size, in: area)
+        check("верх и низ не перепутаны", top == CGPoint(x: -276, y: 966) && bottom == CGPoint(x: 1004, y: 94), "\(top) \(bottom)")
+
+        let view = NSHostingView(rootView: SettingsView())
+        view.frame = CGRect(origin: .zero, size: view.fittingSize)
+        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = view
+        RunLoop.main.run(until: Date() + 0.5)
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return check("окно настроек", false) }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("settings.png"))
     }
 
     // MARK: Редактор
@@ -246,7 +267,7 @@ enum SelfTest {
             shoot("panels-\(Int(k * 100)).png")
         }
         check("размер кнопок меняется", widths[0] < widths[1] && widths[2] > widths[1] * 1.9)
-        bar.setScale(1.25, finished: true)
+        bar.setScale(1.2, finished: true)
         shoot("options.png")
         let cells = buttons(bar.tools).map(\.frame.size)
         check("кнопки ровные и не вылезают", cells.allSatisfy { abs($0.width - $0.height) <= 1 && $0.height < bar.tools.frame.height }, "\(Set(cells.map { "\($0)" }))")
