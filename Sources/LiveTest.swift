@@ -31,6 +31,8 @@ final class LiveTest: NSObject, NSApplicationDelegate {
     private func run() async throws {
         check("доступ к экрану", CGPreflightScreenCaptureAccess())
         let screen = NSScreen.screens[0]
+        try await firstShotAfterLaunch(screen)
+        try await settingsComeToFront()
         let size = CGSize(width: 520, height: 400)
         let window = NSWindow(contentRect: CGRect(x: screen.visibleFrame.midX - 260, y: screen.visibleFrame.midY - 200,
                                                   width: size.width, height: size.height),
@@ -128,6 +130,49 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         check("Esc доходит до редактора", got == [.cancel] && canvas != nil && canvas?.selection == nil)
         overlay.close()
         window.orderOut(nil)
+    }
+
+    /// Список окон получен при запуске, когда своих окон ещё нет. Оверлей всё равно не должен попасть в снимок.
+    @MainActor
+    private func firstShotAfterLaunch(_ screen: NSScreen) async throws {
+        await Capture.prepare()
+        let known = Capture.knowsSelf
+        // Чёрное окно выше обычных, чтобы съёмка не посчитала список устаревшим из-за него.
+        let rect = CGRect(x: screen.frame.midX - 100, y: screen.frame.midY - 100, width: 200, height: 200)
+        let black = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        black.isReleasedWhenClosed = false
+        black.level = .statusBar
+        black.backgroundColor = .black
+        black.orderFrontRegardless()
+        let overlay = Overlay(screens: [screen], mode: .edit, hint: "") { _, _, _ in }
+        CATransaction.flush()
+        let shot = try await Capture.image(of: screen, rect: CGRect(x: rect.minX + 50, y: screen.frame.height - rect.maxY + 50, width: 100, height: 100),
+                                           hidden: overlay.windowIDs)
+        overlay.close()
+        black.orderOut(nil)
+        let p = SelfTest.bytes(shot), i = (shot.height / 2 * shot.width + shot.width / 2) * 4
+        check("первый снимок после запуска без белого слоя", p[i] < 10, "яркость \(p[i]), приложение было в списке: \(known)")
+    }
+
+    /// Окно настроек каждый раз выходит вперёд, даже если активно другое приложение.
+    @MainActor
+    private func settingsComeToFront() async throws {
+        let app = AppDelegate()
+        var result = ""
+        for _ in 0..<6 {
+            NSApp.deactivate()
+            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
+            try await Task.sleep(for: .milliseconds(250))
+            app.openSettings()
+            try await Task.sleep(for: .milliseconds(350))
+            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+            let top = list.first { $0[kCGWindowLayer as String] as? Int == 0 }?[kCGWindowNumber as String] as? Int
+            let w = app.settingsWindow!
+            result += top == w.windowNumber ? (w.isKeyWindow ? "+" : "k") : "-"
+            if result.count % 2 == 0 { w.close() } // то открываем заново, то поверх уже открытого
+        }
+        app.settingsWindow?.close()
+        check("настройки всегда впереди и с клавиатурой", result == "++++++", result)
     }
 
     /// То, что видно на экране, должно совпасть с тем, что сохранится.

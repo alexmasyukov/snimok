@@ -21,6 +21,12 @@ enum Capture {
     /// Список экранов и окон запрашивается заранее: в момент нажатия это лишнее ожидание.
     private static var ready: SCShareableContent?
 
+    static var knowsSelf: Bool { ready.map(contains) ?? false }
+
+    private static func contains(_ content: SCShareableContent) -> Bool {
+        content.applications.contains { $0.processID == ProcessInfo.processInfo.processIdentifier }
+    }
+
     static func prepare() async {
         ready = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     }
@@ -31,11 +37,17 @@ enum Capture {
                       hidden: Set<CGWindowID> = []) async throws -> CGImage {
         // Пока открыто своё обычное окно, список устаревает, и нужен свежий.
         let ownWindows = NSApp.windows.contains { $0.isVisible && $0.level.rawValue < NSWindow.Level.mainMenu.rawValue }
-        if let ready, hidingSelf || !ownWindows,
+        // При запуске своих окон ещё нет, и приложения нет в списке: исключить оверлей по нему нельзя.
+        if let ready, hidingSelf || !ownWindows, hidden.isEmpty && !hidingSelf || contains(ready),
            let image = try? await shoot(screen, rect: rect, content: ready, hidingSelf: hidingSelf, hidden: hidden) {
             return image
         }
-        let fresh = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        var fresh = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        // Только что показанный оверлей может дойти до системы на кадр позже.
+        for _ in 0..<5 where !hidden.isEmpty && !contains(fresh) {
+            try await Task.sleep(for: .milliseconds(20))
+            fresh = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        }
         return try await shoot(screen, rect: rect, content: fresh, hidingSelf: hidingSelf, hidden: hidden)
     }
 

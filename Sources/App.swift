@@ -8,7 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var overlay: Overlay?
     private var scroll: ScrollCapture?
     private var documents: [DocumentWindow] = []
-    private var settingsWindow: NSWindow?
+    private(set) var settingsWindow: NSWindow?
     /// Без этого macOS усыпляет фоновое приложение, и оно отвечает на хоткей с задержкой.
     private let awake = ProcessInfo.processInfo.beginActivity(
         options: .userInitiatedAllowingIdleSystemSleep, reason: "Ждёт горячие клавиши")
@@ -76,18 +76,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         NSWorkspace.shared.open(folder)
     }
 
-    @objc private func openSettings() {
+    @objc func openSettings() {
         if settingsWindow == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
             w.title = "Настройки"
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
+            w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             w.delegate = self
             w.center()
             settingsWindow = w
         }
-        NSApp.activate()
-        settingsWindow?.makeKeyAndOrderFront(nil)
+        settingsWindow?.comeForward()
         Toast.isPreviewing = true
     }
 
@@ -199,7 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 let panel = NSSavePanel()
                 panel.allowedContentTypes = [.png]
                 panel.nameFieldStringValue = "Снимок.png"
-                NSApp.activate()
+                NSApp.activate(ignoringOtherApps: true)
                 guard panel.runModal() == .OK, let url = panel.url,
                       let data = Output.png(image, scale: scale) else { return }
                 try data.write(to: url)
@@ -235,7 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     private func askForAccess() {
         CGRequestScreenCaptureAccess()
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "Нужен доступ к записи экрана"
         alert.informativeText = "Включи «Снимок» в Системных настройках: Конфиденциальность и безопасность → Запись экрана. Потом перезапусти приложение."
@@ -244,5 +244,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if alert.runModal() == .alertFirstButtonReturn {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
         }
+    }
+}
+
+extension NSWindow {
+    /// Показывает окно поверх чужих. Обычной активации macOS может отказать приложению без значка в Dock,
+    /// и тогда окно открывается позади остальных.
+    func comeForward() {
+        NSApp.activate(ignoringOtherApps: true)
+        makeKeyAndOrderFront(nil)
+        orderFrontRegardless()
     }
 }

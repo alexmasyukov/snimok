@@ -46,8 +46,7 @@ final class DocumentWindow: NSObject, NSWindowDelegate {
         }
         canvas.scroll(.zero)
         window.center()
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        window.comeForward()
         window.makeFirstResponder(canvas)
     }
 
