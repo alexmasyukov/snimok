@@ -15,21 +15,27 @@ enum Tool: Int, CaseIterable {
     var keyCode: UInt16 { [9, 35, 37, 0, 15, 31, 46, 17, 11][rawValue] }
 }
 
-struct Annotation {
+/// Одна пометка. Геометрия общая для экрана (`Stage`) и для готовой картинки (`draw`),
+/// поэтому сохраняется ровно то, что видно.
+struct Annotation: Equatable {
+    let id = UUID()
     var tool: Tool
     var color: NSColor
     var width: CGFloat
     var points: [CGPoint]
     var text = ""
 
-    /// Блок не мельче 10 точек, чтобы текст под ним нельзя было прочитать.
-    static func pixelBlock(width: CGFloat) -> CGFloat { max(10, width * 2.5) }
+    static let markerOpacity: CGFloat = 0.4
 
+    /// Блок не мельче 10 точек, чтобы текст под ним нельзя было прочитать.
+    static func pixelBlock(width: CGFloat) -> CGFloat { max(10, (width * 2.5).rounded()) }
     static func font(width: CGFloat) -> NSFont { .systemFont(ofSize: 10 + width * 3, weight: .semibold) }
 
     var attributes: [NSAttributedString.Key: Any] {
         [.font: Self.font(width: width), .foregroundColor: color]
     }
+
+    var strokeWidth: CGFloat { tool == .marker ? width * 4 : width }
 
     /// Прямоугольник между первой и последней точкой.
     var box: CGRect {
@@ -38,17 +44,21 @@ struct Annotation {
     }
 
     var bounds: CGRect {
-        if tool == .text {
+        switch tool {
+        case .text:
             let size = (text as NSString).boundingRect(
                 with: CGSize(width: 10000, height: 10000), options: .usesLineFragmentOrigin,
                 attributes: attributes).size
             return CGRect(origin: points[0], size: CGSize(width: ceil(size.width), height: ceil(size.height)))
+        case .pixelate: return box
+        case .arrow: return path.boundingBoxOfPath
+        default: return path.boundingBoxOfPath.insetBy(dx: -strokeWidth / 2, dy: -strokeWidth / 2)
         }
-        if tool == .pixelate { return box }
-        return path.boundingBoxOfPath.insetBy(dx: -strokeWidth / 2, dy: -strokeWidth / 2)
     }
 
-    var strokeWidth: CGFloat { tool == .marker ? width * 4 : width }
+    /// Стрелка — готовый контур под заливку, остальное — линия, которую обводят.
+    var isFilled: Bool { tool == .arrow }
+    var lineJoin: CGLineJoin { tool == .rect ? .miter : .round }
 
     var path: CGPath {
         let p = CGMutablePath()
@@ -63,7 +73,8 @@ struct Annotation {
                 p.addQuadCurve(to: CGPoint(x: (prev.x + cur.x) / 2, y: (prev.y + cur.y) / 2), control: prev)
             }
             p.addLine(to: b)
-        case .line, .arrow:
+        case .arrow: return arrowPath(from: a, to: b)
+        case .line:
             p.move(to: a)
             p.addLine(to: b)
         case .ellipse: p.addEllipse(in: box)
@@ -72,10 +83,28 @@ struct Annotation {
         return p
     }
 
+    private func arrowPath(from a: CGPoint, to b: CGPoint) -> CGPath {
+        let length = hypot(b.x - a.x, b.y - a.y)
+        guard length > 0 else { return CGMutablePath() }
+        let ux = (b.x - a.x) / length, uy = (b.y - a.y) / length
+        let head = min(10 + width * 3, length), half = head * 0.45
+        let neck = CGPoint(x: b.x - ux * head, y: b.y - uy * head)
+        let tip = CGMutablePath()
+        tip.addLines(between: [b, CGPoint(x: neck.x - uy * half, y: neck.y + ux * half),
+                               CGPoint(x: neck.x + uy * half, y: neck.y - ux * half)])
+        tip.closeSubpath()
+        guard length > head else { return tip }
+        let shaft = CGMutablePath()
+        shaft.move(to: a)
+        shaft.addLine(to: CGPoint(x: neck.x + ux, y: neck.y + uy))
+        return shaft.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .round, miterLimit: 10).union(tip)
+    }
+
     func contains(_ point: CGPoint) -> Bool {
         switch tool {
         case .text: bounds.insetBy(dx: -4, dy: -4).contains(point)
         case .pixelate: box.contains(point)
+        case .arrow where path.contains(point): true
         default:
             path.copy(strokingWithWidth: max(strokeWidth, 12), lineCap: .round, lineJoin: .round, miterLimit: 10)
                 .contains(point)
@@ -95,66 +124,72 @@ struct Annotation {
         }
     }
 
-    /// Рисует в перевёрнутом контексте: ноль слева сверху, единицы — точки.
-    func draw(in ctx: CGContext, base: CGImage, baseScale: CGFloat) {
+    func drawText(at origin: CGPoint) {
+        (text as NSString).draw(with: CGRect(origin: origin, size: bounds.size), options: .usesLineFragmentOrigin,
+                                attributes: attributes)
+    }
+
+    /// Рисует в готовую картинку. Контекст перевёрнут: ноль слева сверху, единицы — точки.
+    func draw(in ctx: CGContext, mosaic: Mosaic) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
-        ctx.setStrokeColor(color.cgColor)
-        ctx.setFillColor(color.cgColor)
-        ctx.setLineWidth(strokeWidth)
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(tool == .rect ? .miter : .round)
         switch tool {
         case .move: break
-        case .text:
-            (text as NSString).draw(with: bounds, options: .usesLineFragmentOrigin, attributes: attributes)
-        case .pixelate: drawPixels(in: ctx, base: base, scale: baseScale)
-        case .arrow: drawArrow(in: ctx)
-        case .marker:
-            ctx.setAlpha(0.4)
-            ctx.addPath(path)
-            ctx.strokePath()
+        case .text: drawText(at: points[0])
+        case .pixelate:
+            guard let tile = mosaic.tile(block: Self.pixelBlock(width: width)) else { return }
+            ctx.clip(to: box)
+            ctx.interpolationQuality = .none
+            ctx.translateBy(x: 0, y: tile.size.height)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(tile.image, in: CGRect(origin: .zero, size: tile.size))
         default:
             ctx.addPath(path)
-            ctx.strokePath()
+            if isFilled {
+                ctx.setFillColor(color.cgColor)
+                ctx.fillPath()
+            } else {
+                if tool == .marker { ctx.setAlpha(Self.markerOpacity) }
+                ctx.setStrokeColor(color.cgColor)
+                ctx.setLineWidth(strokeWidth)
+                ctx.setLineCap(.round)
+                ctx.setLineJoin(lineJoin)
+                ctx.strokePath()
+            }
         }
     }
+}
 
-    private func drawArrow(in ctx: CGContext) {
-        let a = points[0], b = points[points.count - 1]
-        let length = hypot(b.x - a.x, b.y - a.y)
-        guard length > 0 else { return }
-        let ux = (b.x - a.x) / length, uy = (b.y - a.y) / length
-        let head = min(10 + width * 3, length), half = head * 0.45
-        let neck = CGPoint(x: b.x - ux * head, y: b.y - uy * head)
-        if length > head {
-            ctx.move(to: a)
-            ctx.addLine(to: CGPoint(x: neck.x + ux, y: neck.y + uy))
-            ctx.strokePath()
-        }
-        ctx.move(to: b)
-        ctx.addLine(to: CGPoint(x: neck.x - uy * half, y: neck.y + ux * half))
-        ctx.addLine(to: CGPoint(x: neck.x + uy * half, y: neck.y - ux * half))
-        ctx.closePath()
-        ctx.fillPath()
+/// Список пометок с отменой и возвратом.
+struct Sketch {
+    private(set) var items: [Annotation] = []
+    private var past: [[Annotation]] = []
+    private var future: [[Annotation]] = []
+
+    var canUndo: Bool { !past.isEmpty }
+    var canRedo: Bool { !future.isEmpty }
+
+    /// Изменение, которое можно отменить.
+    mutating func edit(_ change: (inout [Annotation]) -> Void) {
+        past.append(items)
+        future = []
+        change(&items)
     }
 
-    private func drawPixels(in ctx: CGContext, base: CGImage, scale: CGFloat) {
-        let full = CGRect(x: 0, y: 0, width: base.width, height: base.height)
-        let px = CGRect(x: box.minX * scale, y: box.minY * scale, width: box.width * scale,
-                        height: box.height * scale).integral.intersection(full)
-        guard !px.isEmpty, let crop = base.cropping(to: px) else { return }
-        let block = Self.pixelBlock(width: width) * scale
-        let w = max(1, Int(px.width / block)), h = max(1, Int(px.height / block))
-        guard let small = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-        small.interpolationQuality = .medium
-        small.draw(crop, in: CGRect(x: 0, y: 0, width: w, height: h))
-        guard let tiny = small.makeImage() else { return }
-        ctx.interpolationQuality = .none
-        ctx.translateBy(x: px.minX / scale, y: px.maxY / scale)
-        ctx.scaleBy(x: 1, y: -1)
-        ctx.draw(tiny, in: CGRect(x: 0, y: 0, width: px.width / scale, height: px.height / scale))
+    /// Продолжение предыдущего изменения: перетаскивание, подбор толщины.
+    mutating func adjust(_ change: (inout [Annotation]) -> Void) { change(&items) }
+
+    mutating func undo() -> Bool {
+        guard let last = past.popLast() else { return false }
+        future.append(items)
+        items = last
+        return true
+    }
+
+    mutating func redo() -> Bool {
+        guard let next = future.popLast() else { return false }
+        past.append(items)
+        items = next
+        return true
     }
 }

@@ -56,6 +56,7 @@ final class Toolbar: NSObject {
     private var swatches: [Swatch] = []
     private let current: Swatch
     private let more = Toolbar.button("ellipsis", "Ещё")
+    private var moreSymbol = "ellipsis"
     private let number = NSTextField(labelWithString: "4")
     private let undoButton = Toolbar.button("arrow.uturn.backward", "Отменить (⌘Z)")
     private let slider = NSSlider(value: 4, minValue: 1, maxValue: 20, target: nil, action: nil)
@@ -124,7 +125,11 @@ final class Toolbar: NSObject {
         for b in toolButtons { mark(b, on: b.tag == canvas.tool.rawValue) }
         // Редкий инструмент виден на кнопке «Ещё», пока он выбран.
         let rare = canvas.tool != .move && Self.rareTools.contains(canvas.tool)
-        more.image = Self.image(rare ? canvas.tool.symbol : "ellipsis", "Ещё")
+        let symbol = rare ? canvas.tool.symbol : "ellipsis"
+        if symbol != moreSymbol {
+            moreSymbol = symbol
+            more.image = Self.image(symbol, "Ещё")
+        }
         mark(more, on: rare)
         current.color = canvas.color
         for s in swatches { s.isOn = s.color == canvas.color }
@@ -145,7 +150,6 @@ final class Toolbar: NSObject {
         let label = canvas.labelFrame ?? .null
         tools.isHidden = false
         actions.isHidden = false
-        refresh()
         let f = Self.frames(selection: selection, tools: tools.frame.size, actions: actions.frame.size,
                             label: label, screen: screen)
         tools.setFrameOrigin(CGPoint(x: f.tools.minX, y: screen.height - f.tools.maxY))
@@ -307,9 +311,9 @@ final class Toolbar: NSObject {
 }
 
 private final class Swatch: NSView {
-    var color: NSColor { didSet { needsDisplay = true } }
+    var color: NSColor { didSet { if color != oldValue { needsDisplay = true } } }
     var onClick: (() -> Void)?
-    var isOn = false { didSet { needsDisplay = true } }
+    var isOn = false { didSet { if isOn != oldValue { needsDisplay = true } } }
 
     init(color: NSColor, side: CGFloat) {
         self.color = color

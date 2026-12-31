@@ -27,6 +27,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
         DispatchQueue.global(qos: .utility).async { OCR.warmUp() }
+        Task { @MainActor in
+            guard CGPreflightScreenCaptureAccess() else { return }
+            await Capture.prepare()
+            Overlay.warmUp()
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { _ in
+            Task { @MainActor in if CGPreflightScreenCaptureAccess() { await Capture.prepare() } }
+        }
     }
 
     // Меню собирается при каждом открытии, чтобы сочетания были свежими.
@@ -58,8 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func menuAction(_ item: NSMenuItem) {
         guard let raw = item.representedObject as? String, let action = Action(rawValue: raw) else { return }
-        // Меню гаснет плавно, поэтому снимаем чуть позже, чтобы оно не попало в кадр.
-        run(action, captureDelay: 0.25)
+        run(action)
     }
 
     @objc private func openFolder() {
@@ -85,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Съёмка
 
-    func run(_ action: Action, pressed: Date = Date(), captureDelay: Double = 0) {
+    func run(_ action: Action, pressed: Date = Date()) {
         if let scroll {
             // Повторный хоткей во время прокрутки — «готово».
             if action == .scroll { scroll.finish(save: true) }
@@ -98,11 +106,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         CATransaction.flush()
         log.notice("overlay shown \(Self.ms(pressed)) ms after key press")
         guard let shown = overlay else { return }
+        DispatchQueue.main.async { shown.prepareToolbars() }
         Task { @MainActor in
             do {
-                if captureDelay > 0 { try await Task.sleep(for: .seconds(captureDelay)) }
                 try await shown.load()
                 log.notice("screen captured \(Self.ms(pressed)) ms after key press")
+                await Capture.prepare()
             } catch {
                 guard overlay === shown else { return }
                 closeOverlay()

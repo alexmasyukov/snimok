@@ -16,21 +16,41 @@ enum CaptureError: LocalizedError {
     var errorDescription: String? { "Не нашёл экран для съёмки" }
 }
 
+@MainActor
 enum Capture {
+    /// Список экранов и окон запрашивается заранее: в момент нажатия это лишнее ожидание.
+    private static var ready: SCShareableContent?
+
+    static func prepare() async {
+        ready = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    }
+
     /// Снимок экрана или его части. `rect` — в точках, от левого верхнего угла экрана.
     /// Окна из `hidden` в кадр не попадают, как и всё приложение при `hidingSelf`.
     static func image(of screen: NSScreen, rect: CGRect? = nil, hidingSelf: Bool = false,
                       hidden: Set<CGWindowID> = []) async throws -> CGImage {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        // Пока открыто своё обычное окно, список устаревает, и нужен свежий.
+        let ownWindows = NSApp.windows.contains { $0.isVisible && $0.level.rawValue < NSWindow.Level.mainMenu.rawValue }
+        if let ready, hidingSelf || !ownWindows,
+           let image = try? await shoot(screen, rect: rect, content: ready, hidingSelf: hidingSelf, hidden: hidden) {
+            return image
+        }
+        let fresh = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        return try await shoot(screen, rect: rect, content: fresh, hidingSelf: hidingSelf, hidden: hidden)
+    }
+
+    private static func shoot(_ screen: NSScreen, rect: CGRect?, content: SCShareableContent, hidingSelf: Bool,
+                              hidden: Set<CGWindowID>) async throws -> CGImage {
         guard let display = content.displays.first(where: { $0.displayID == screen.displayID }) else {
             throw CaptureError.noDisplay
         }
         let me = ProcessInfo.processInfo.processIdentifier
         let exclude = hidingSelf || !hidden.isEmpty
         // Прячем приложение целиком и возвращаем остальные его окна: так оверлей не попадёт
-        // в кадр, даже если система ещё не внесла его в список окон.
+        // в кадр, даже если его ещё нет в списке. Своё меню и сообщения тоже не нужны.
         let visible = hidingSelf ? [] : content.windows.filter {
             $0.owningApplication?.processID == me && !hidden.contains($0.windowID)
+                && $0.windowLayer < NSWindow.Level.popUpMenu.rawValue - 1
         }
         let filter = SCContentFilter(display: display,
                                      excludingApplications: exclude ? content.applications.filter { $0.processID == me } : [],

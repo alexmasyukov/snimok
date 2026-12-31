@@ -5,9 +5,12 @@ if let i = CommandLine.arguments.firstIndex(of: "--selftest"), CommandLine.argum
     app.setActivationPolicy(.prohibited)
     exit(SelfTest.run(output: URL(fileURLWithPath: CommandLine.arguments[i + 1])) ? 0 : 1)
 }
-let live = CommandLine.arguments.firstIndex(of: "--livetest")
-    .flatMap { CommandLine.arguments.count > $0 + 1 ? LiveTest(report: URL(fileURLWithPath: CommandLine.arguments[$0 + 1])) : nil }
-let delegate: NSApplicationDelegate = live ?? AppDelegate()
+func argument(_ name: String) -> URL? {
+    let args = CommandLine.arguments
+    return args.firstIndex(of: name).flatMap { args.count > $0 + 1 ? URL(fileURLWithPath: args[$0 + 1]) : nil }
+}
+let delegate: NSApplicationDelegate = argument("--livetest").map { LiveTest(report: $0) }
+    ?? argument("--bench").map { LiveTest(report: $0, benchmark: true) } ?? AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()

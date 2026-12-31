@@ -4,6 +4,7 @@ import AppKit
 /// Отдельный вид, чтобы при движении мыши не перерисовывать весь экран.
 final class Brush: NSView {
     private var annotation = Annotation(tool: .pen, color: .red, width: 4, points: [.zero])
+    private var shown: (tool: Tool, color: NSColor, width: CGFloat)?
     private(set) var showsNumber = false
     private var hideNumber: DispatchWorkItem?
 
@@ -23,9 +24,14 @@ final class Brush: NSView {
         annotation = Annotation(tool: tool, color: color, width: width, points: [.zero])
         // Запас справа — под цифру.
         let half = max(mark.width, mark.height) / 2 + 4
-        frame = CGRect(x: p.x - half, y: p.y - half, width: half * 2 + 50, height: max(half * 2, half + 34))
+        let place = CGRect(x: p.x - half, y: p.y - half, width: half * 2 + 50, height: max(half * 2, half + 34))
+        // Пока вид тот же, двигается готовая картинка без перерисовки.
+        if place.size != frame.size || tool != shown?.tool || color != shown?.color || width != shown?.width {
+            needsDisplay = true
+        }
+        shown = (tool, color, width)
+        frame = place
         isHidden = false
-        needsDisplay = true
     }
 
     func flashNumber() {

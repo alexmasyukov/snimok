@@ -14,7 +14,7 @@ final class Overlay {
     private let onCommand: (CanvasCommand, Canvas, NSScreen) -> Void
 
     /// Показывается сразу, прозрачным. Снимки приходят потом через `load`.
-    init(screens: [NSScreen], mode: CanvasMode, hint: String, selectAllOn full: NSScreen? = nil,
+    init(screens: [NSScreen], mode: CanvasMode, hint: String, selectAllOn full: NSScreen? = nil, visible: Bool = true,
          onCommand: @escaping (CanvasCommand, Canvas, NSScreen) -> Void) {
         self.onCommand = onCommand
         self.screens = screens
@@ -30,6 +30,7 @@ final class Overlay {
             panel.animationBehavior = .none
             panel.hasShadow = false
             panel.isOpaque = false
+            panel.ignoresMouseEvents = false // ловим мышь и там, где окно полностью прозрачное
             panel.backgroundColor = .clear
             panel.acceptsMouseMovedEvents = true
             let canvas = Canvas(image: nil, size: screen.frame.size, scale: screen.backingScaleFactor, mode: mode, hint: hint)
@@ -44,11 +45,13 @@ final class Overlay {
                 canvas.window?.makeKey()
             }
             if mode == .edit {
-                canvas.onChange = { [weak self, unowned canvas] in self?.placeToolbar(for: canvas) }
+                canvas.onSelectionChange = { [weak self, unowned canvas] in self?.placeToolbar(for: canvas) }
+                canvas.onStateChange = { [weak self, unowned canvas] in self?.toolbars[ObjectIdentifier(canvas)]?.refresh() }
             }
             panels.append(panel)
             canvases.append(canvas)
         }
+        guard visible else { return }
         let mouse = NSScreen.underMouse
         for (panel, canvas) in zip(panels, canvases) {
             panel.orderFrontRegardless()
@@ -58,6 +61,18 @@ final class Overlay {
             }
         }
         if let full, let i = screens.firstIndex(of: full) { canvases[i].selectAllArea() }
+    }
+
+    /// Собирает невидимый оверлей с панелями, чтобы первый настоящий не ждал загрузки значков и шрифтов.
+    static func warmUp() {
+        guard let screen = NSScreen.screens.first else { return }
+        let overlay = Overlay(screens: [screen], mode: .edit, hint: "Подготовка", visible: false) { _, _, _ in }
+        overlay.prepareToolbars()
+        overlay.panels.forEach {
+            $0.contentView?.layoutSubtreeIfNeeded()
+            $0.displayIfNeeded()
+        }
+        overlay.close()
     }
 
     var windowIDs: Set<CGWindowID> { Set(panels.map { CGWindowID($0.windowNumber) }) }
@@ -95,15 +110,28 @@ final class Overlay {
         NSCursor.arrow.set()
     }
 
+    private func toolbar(for canvas: Canvas) -> Toolbar {
+        let key = ObjectIdentifier(canvas)
+        if let ready = toolbars[key] { return ready }
+        let bar = Toolbar(canvas: canvas)
+        bar.hide()
+        canvas.superview.map(bar.add)
+        toolbars[key] = bar
+        return bar
+    }
+
+    /// Готовит панели заранее, пока пользователь тянет область.
+    func prepareToolbars() {
+        for canvas in canvases where canvas.mode == .edit { _ = toolbar(for: canvas) }
+    }
+
     private func placeToolbar(for canvas: Canvas) {
         let key = ObjectIdentifier(canvas)
-        let bar = toolbars[key] ?? {
-            let b = Toolbar(canvas: canvas)
-            canvas.superview.map(b.add)
-            toolbars[key] = b
-            return b
-        }()
-        guard let sel = canvas.selection, !canvas.isSelecting else { return bar.hide() }
+        guard let sel = canvas.selection, !canvas.isSelecting else {
+            toolbars[key]?.hide()
+            return
+        }
+        let bar = toolbar(for: canvas)
         bar.place(around: sel, in: canvas.bounds.size)
     }
 
@@ -120,130 +148,5 @@ final class Overlay {
             top = min(selection.maxY, screen.height) - gap - bar.height - (selection.maxY > screen.height - 90 ? 70 : 0)
         }
         return CGPoint(x: x, y: screen.height - top - bar.height)
-    }
-}
-
-/// Окно с готовой картинкой (длинный скриншот): те же инструменты, но с прокруткой.
-final class DocumentWindow: NSObject, NSWindowDelegate {
-    let window: NSWindow
-    private let canvas: Canvas
-    private let bar: Toolbar
-    private let onClose: (DocumentWindow) -> Void
-
-    init(image: CGImage, scale: CGFloat, onCommand: @escaping (CanvasCommand, Canvas, DocumentWindow) -> Void,
-         onClose: @escaping (DocumentWindow) -> Void) {
-        self.onClose = onClose
-        let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
-        canvas = Canvas(image: image, size: size, scale: scale, mode: .document)
-        canvas.setColor(Toolbar.colors[min(Settings.shared.colorIndex, Toolbar.colors.count - 1)])
-        canvas.setLineWidth(Settings.shared.lineWidth)
-        bar = Toolbar(canvas: canvas, verticalActions: false)
-        let barWidth = bar.tools.frame.width + 8 + bar.actions.frame.width
-        let screen = NSScreen.underMouse?.visibleFrame.size ?? CGSize(width: 1200, height: 800)
-        let barHeight = bar.tools.frame.height + 16
-        let content = CGSize(width: min(max(size.width, barWidth + 20), screen.width * 0.9),
-                             height: min(size.height + barHeight, screen.height * 0.85))
-        window = NSWindow(contentRect: CGRect(origin: .zero, size: content),
-                          styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-        super.init()
-        window.title = "Скриншот с прокруткой, \(image.width) × \(image.height)"
-        window.isReleasedWhenClosed = false
-        window.contentMinSize = CGSize(width: barWidth + 20, height: 240)
-        window.delegate = self
-        let root = NSView(frame: CGRect(origin: .zero, size: content))
-        let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: content.width, height: content.height - barHeight))
-        scroll.autoresizingMask = [.width, .height]
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.backgroundColor = .underPageBackgroundColor
-        scroll.documentView = canvas
-        let x = (content.width - barWidth) / 2, y = content.height - bar.tools.frame.height - 8
-        bar.tools.setFrameOrigin(CGPoint(x: x, y: y))
-        bar.actions.setFrameOrigin(CGPoint(x: x + bar.tools.frame.width + 8, y: y))
-        for v in [bar.tools, bar.actions, bar.palette] { v.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin] }
-        root.addSubview(scroll)
-        bar.add(to: root)
-        window.contentView = root
-        canvas.onChange = { [weak bar] in bar?.refresh() }
-        canvas.onCommand = { [weak self] in
-            guard let self else { return }
-            onCommand($0, self.canvas, self)
-        }
-        canvas.scroll(.zero)
-        window.center()
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(canvas)
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        Toolbar.closeColorPanel()
-        onClose(self)
-    }
-}
-
-/// Короткое сообщение внизу экрана.
-enum Toast {
-    private static var panel: NSPanel?
-
-    static func show(_ title: String, detail: String = "", symbol: String = "checkmark.circle.fill",
-                     seconds: Double? = nil) {
-        panel?.orderOut(nil)
-        let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
-        icon.contentTintColor = .white
-        icon.symbolConfiguration = .init(pointSize: 18, weight: .medium)
-        let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 14, weight: .semibold)
-        label.textColor = .white
-        let column = NSStackView(views: [label])
-        column.orientation = .vertical
-        column.alignment = .leading
-        column.spacing = 2
-        if !detail.isEmpty {
-            let d = NSTextField(wrappingLabelWithString: String(detail.prefix(300)))
-            d.isSelectable = false
-            d.font = .systemFont(ofSize: 12)
-            d.textColor = NSColor(white: 1, alpha: 0.8)
-            d.maximumNumberOfLines = 4
-            d.preferredMaxLayoutWidth = 360
-            d.lineBreakMode = .byTruncatingTail
-            d.cell?.truncatesLastVisibleLine = true
-            column.addArrangedSubview(d)
-        }
-        let row = NSStackView(views: [icon, column])
-        row.spacing = 10
-        row.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 18)
-        let size = row.fittingSize
-        let p = NSPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
-                        backing: .buffered, defer: false)
-        p.level = .popUpMenu
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.ignoresMouseEvents = true
-        p.hidesOnDeactivate = false
-        p.isReleasedWhenClosed = false
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        row.wantsLayer = true
-        row.layer?.backgroundColor = NSColor(white: 0.1, alpha: 0.92).cgColor
-        row.layer?.cornerRadius = 12
-        p.contentView = row
-        let area = (NSScreen.underMouse ?? NSScreen.screens[0]).visibleFrame
-        p.setFrameOrigin(CGPoint(x: area.midX - size.width / 2, y: area.minY + 60))
-        p.orderFrontRegardless()
-        panel = p
-        DispatchQueue.main.asyncAfter(deadline: .now() + (seconds ?? (detail.isEmpty ? 1.6 : 3))) { [weak p] in
-            guard let p, p === panel else { return }
-            p.orderOut(nil)
-            panel = nil
-        }
-    }
-
-    static func hide() {
-        panel?.orderOut(nil)
-        panel = nil
-    }
-
-    static func error(_ title: String, _ error: Error? = nil) {
-        show(title, detail: error?.localizedDescription ?? "", symbol: "exclamationmark.triangle.fill")
     }
 }

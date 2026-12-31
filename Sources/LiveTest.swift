@@ -7,11 +7,16 @@ final class LiveTest: NSObject, NSApplicationDelegate {
     private let report: URL
     private var lines: [String] = []
 
-    init(report: URL) { self.report = report }
+    private let benchmark: Bool
+
+    init(report: URL, benchmark: Bool = false) {
+        self.report = report
+        self.benchmark = benchmark
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { @MainActor in
-            do { try await run() } catch { check("без ошибок", false, "\(error)") }
+            do { if benchmark { lines += try await Bench.run() } else { try await run() } } catch { check("без ошибок", false, "\(error)") }
             lines.append("END")
             try? lines.joined(separator: "\n").write(to: report, atomically: true, encoding: .utf8)
             exit(0)
@@ -87,6 +92,8 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         try? Output.png(try await Capture.image(of: screen, rect: rect), scale: 2)?
             .write(to: report.deletingPathExtension().appendingPathExtension("png"))
         try await Task.sleep(for: .milliseconds(400))
+        try await compareWithExport(overlay, screen: screen)
+        (NSApp.keyWindow?.firstResponder as? Canvas)?.clearSelection()
         let key = NSApp.keyWindow
         check("оверлей получает клавиатуру", key is KeyPanel && key?.frame == screen.frame)
         if let key, let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
@@ -97,6 +104,60 @@ final class LiveTest: NSObject, NSApplicationDelegate {
         check("Esc доходит до редактора", got == [.cancel] && canvas != nil && canvas?.selection == nil)
         overlay.close()
         window.orderOut(nil)
+    }
+
+    /// То, что видно на экране, должно совпасть с тем, что сохранится.
+    @MainActor
+    private func compareWithExport(_ overlay: Overlay, screen: NSScreen) async throws {
+        guard let window = NSApp.keyWindow, let canvas = window.firstResponder as? Canvas else {
+            return check("экран совпадает с файлом", false, "нет холста")
+        }
+        func send(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) {
+            let e = NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: screen.frame.height - y), modifierFlags: [], timestamp: 0,
+                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            switch type {
+            case .leftMouseDown: canvas.mouseDown(with: e)
+            case .leftMouseDragged: canvas.mouseDragged(with: e)
+            default: canvas.mouseUp(with: e)
+            }
+        }
+        func drag(_ p: [(CGFloat, CGFloat)]) {
+            send(.leftMouseDown, p[0].0, p[0].1)
+            for q in p.dropFirst() { send(.leftMouseDragged, q.0, q.1) }
+            send(.leftMouseUp, p.last!.0, p.last!.1)
+        }
+        let area = CGRect(x: screen.frame.midX - 300, y: screen.frame.height / 2 - 220, width: 600, height: 440).integral
+        let x = area.minX, y = area.minY
+        drag([(x, y), (area.maxX, area.maxY)])
+        canvas.setLineWidth(5)
+        for (tool, color, p) in [
+            (Tool.pixelate, 0, [(60, 60), (330, 200)]), (.arrow, 0, [(80, 380), (260, 260)]), (.line, 1, [(300, 400), (420, 250)]),
+            (.rect, 3, [(440, 60), (560, 150)]), (.ellipse, 4, [(440, 180), (560, 280)]),
+            (.pen, 5, [(80, 230), (120, 290), (170, 220), (220, 300)]), (.marker, 2, [(40, 330), (400, 330)]),
+        ] as [(Tool, Int, [(CGFloat, CGFloat)])] {
+            canvas.setTool(tool)
+            canvas.setColor(Toolbar.colors[color])
+            drag(p.map { (x + $0.0, y + $0.1) })
+        }
+        canvas.setTool(.text)
+        canvas.setColor(Toolbar.colors[0])
+        send(.leftMouseDown, x + 300, y + 350)
+        send(.leftMouseUp, x + 300, y + 350)
+        canvas.editor?.insertText("Надпись\nвторая", replacementRange: NSRange(location: 0, length: 0))
+        canvas.setTool(.move)
+        guard let export = canvas.render() else { return check("экран совпадает с файлом", false, "нет картинки") }
+        try await Task.sleep(for: .milliseconds(300))
+        // Края с рамкой и ручками в сравнение не входят.
+        let inner = area.insetBy(dx: 12, dy: 12), s = screen.backingScaleFactor
+        let seen = try await Capture.image(of: screen, rect: inner)
+        guard let saved = export.cropping(to: CGRect(x: 12 * s, y: 12 * s, width: inner.width * s, height: inner.height * s)) else { return }
+        let a = SelfTest.bytes(seen), b = SelfTest.bytes(saved)
+        let bad = a.count == b.count ? zip(a, b).reduce(0) { $0 + (abs(Int($1.0) - Int($1.1)) > 60 ? 1 : 0) } : -1
+        check("экран совпадает с файлом", canvas.annotations.count == 8 && bad >= 0 && Double(bad) / Double(a.count) < 0.002,
+              "фигур \(canvas.annotations.count), отличается \(bad) из \(a.count)")
+        for (name, image) in [("seen", seen), ("saved", saved)] {
+            try? Output.png(image, scale: s)?.write(to: report.deletingLastPathComponent().appendingPathComponent("live-\(name).png"))
+        }
     }
 
     private final class Page: NSView {

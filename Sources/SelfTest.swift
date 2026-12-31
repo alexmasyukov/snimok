@@ -44,7 +44,7 @@ enum SelfTest {
             .font: NSFont.systemFont(ofSize: size), .foregroundColor: color])
     }
 
-    private static func bytes(_ image: CGImage) -> [UInt8] {
+    static func bytes(_ image: CGImage) -> [UInt8] {
         var out = [UInt8](repeating: 0, count: image.width * image.height * 4)
         out.withUnsafeMutableBytes { b in
             CGContext(data: b.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
@@ -72,6 +72,7 @@ enum SelfTest {
         let canvas = Canvas(image: image, size: size, scale: 2, mode: .edit, hint: "Подсказка")
         let root = NSView(frame: canvas.frame)
         root.addSubview(canvas)
+        root.wantsLayer = true
         window.contentView = root
         var commands: [CanvasCommand] = []
         canvas.onCommand = { commands.append($0) }
@@ -178,9 +179,13 @@ enum SelfTest {
         bar.add(to: root)
         func shoot(_ name: String) {
             root.layoutSubtreeIfNeeded()
-            guard let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { return }
-            root.cacheDisplay(in: root.bounds, to: rep)
-            try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent(name))
+            root.displayIfNeeded()
+            CATransaction.flush()
+            let ctx = CGContext(data: nil, width: Int(size.width) * 2, height: Int(size.height) * 2, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.scaleBy(x: 2, y: 2)
+            root.layer?.render(in: ctx)
+            ctx.makeImage().map { save($0, out.appendingPathComponent(name)) }
         }
         bar.place(around: canvas.selection!, in: size)
         shoot("editor-screen.png")

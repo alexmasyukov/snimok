@@ -1,5 +1,4 @@
 import AppKit
-import Carbon.HIToolbox
 
 enum CanvasMode {
     case edit      // выбрать область и рисовать
@@ -9,58 +8,82 @@ enum CanvasMode {
 
 enum CanvasCommand { case copy, save, saveAs, ocr, cancel, picked }
 
-/// Показывает снимок, выбирает область и рисует пометки поверх.
-final class Canvas: NSView, NSTextViewDelegate {
-    /// Появляется чуть позже самого холста: до этого сквозь него виден живой экран.
-    var image: CGImage? { didSet { needsDisplay = true } }
-    let imageScale: CGFloat
+/// Холст: хранит область и пометки, разбирает мышь. Показывает их `Stage`,
+/// клавиатура — в `Canvas+Keys`, ввод текста — в `Canvas+Text`.
+final class Canvas: NSView {
     let mode: CanvasMode
-    let hint: String
+    let imageScale: CGFloat
+
+    /// Появляется чуть позже самого холста: до этого сквозь него виден живой экран.
+    var image: CGImage? {
+        didSet {
+            mosaic = image.map { Mosaic(image: $0, scale: imageScale) }
+            stage.show(image)
+            showSketch()
+        }
+    }
+
     var onCommand: ((CanvasCommand) -> Void)?
-    var onChange: (() -> Void)?
+    /// Область сдвинулась или сменила размер, панелям пора переехать.
+    var onSelectionChange: (() -> Void)?
+    /// Сменился инструмент, цвет, толщина или история.
+    var onStateChange: (() -> Void)?
     var onSelectionStart: (() -> Void)?
     var onMouseDown: (() -> Void)?
 
-    private(set) var selection: CGRect?
-    private(set) var annotations: [Annotation] = []
+    private(set) var selection: CGRect? { didSet { if selection != oldValue { showSelection() } } }
     private(set) var tool = Tool.arrow
     private(set) var color: NSColor = .systemRed
     private(set) var lineWidth: CGFloat = 4
-    private var selected: Int?
-    private var draft: Annotation?
-    private var undoStack: [[Annotation]] = []
-    private var redoStack: [[Annotation]] = []
-    private var editor: NSTextView?
+    var sketch = Sketch()
+    var selected: Int?
+    var editor: NSTextView?
     let brush = Brush(frame: .zero)
+
+    private let stage: Stage
+    private let label: Pill
+    private let hint = Pill(size: 14)
+    private var mosaic: Mosaic?
+    private var draft: Annotation?
     private var pointer: CGPoint?
 
     private enum Drag {
         case none
         case select(CGPoint)
         case moveSelection(CGPoint, CGRect)
-        case resize(CGPoint, CGRect)
+        case resize(Selection.Handle, CGRect)
         case draw
         case moveAnnotation(Int, CGPoint, Bool)
     }
     private var drag = Drag.none
 
-    var canUndo: Bool { !undoStack.isEmpty }
-    var canRedo: Bool { !redoStack.isEmpty }
+    var annotations: [Annotation] { sketch.items }
+    var canUndo: Bool { sketch.canUndo }
+    var canRedo: Bool { sketch.canRedo }
     var isSelecting: Bool { if case .select = drag { true } else { false } }
+    var labelFrame: CGRect? { selection == nil || mode == .document ? nil : label.frame }
 
     init(image: CGImage?, size: CGSize, scale: CGFloat, mode: CanvasMode, hint: String = "") {
+        self.mode = mode
         self.image = image
         imageScale = scale
-        self.mode = mode
-        self.hint = hint
+        stage = Stage(size: size, scale: scale)
+        label = Pill(size: 12, grip: mode == .edit)
         super.init(frame: CGRect(origin: .zero, size: size))
         wantsLayer = true
-        layerContentsRedrawPolicy = .onSetNeedsDisplay
-        if mode == .document { selection = bounds }
+        layerContentsRedrawPolicy = .never // сам холст ничего не рисует
+        self.hint.text = hint
+        self.hint.setFrameOrigin(CGPoint(x: ((size.width - self.hint.frame.width) / 2).rounded(), y: (size.height * 0.12).rounded()))
         brush.isHidden = true
-        addSubview(brush)
+        [stage, label, self.hint, brush].forEach(addSubview)
+        if mode == .document { selection = bounds }
+        mosaic = image.map { Mosaic(image: $0, scale: scale) }
+        stage.show(image)
+        stage.markBox(nil)
+        showSelection()
         addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect], owner: self))
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
+            owner: self))
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -69,221 +92,125 @@ final class Canvas: NSView, NSTextViewDelegate {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    // MARK: Состояние
+    // MARK: Показ
 
-    func setTool(_ new: Tool) {
-        finishText()
-        tool = new
-        if new != .move { selected = nil }
-        changed()
-    }
-
-    func setColor(_ new: NSColor) {
-        color = new
-        if let selected {
-            remember()
-            annotations[selected].color = new
+    private func showSelection() {
+        let editing = mode == .edit && !isSelecting
+        stage.layoutSelection(selection, framed: mode != .document,
+                              handles: editing ? selection.map { r in Selection.handles.map { Selection.position(of: $0, in: r) } } ?? [] : [])
+        hint.isHidden = selection != nil || hint.text.isEmpty
+        label.isHidden = selection == nil || mode == .document
+        if let r = selection, !label.isHidden {
+            label.text = "\(Int((r.width * imageScale).rounded())) × \(Int((r.height * imageScale).rounded()))"
+            let y = r.minY - label.frame.height - 8
+            label.setFrameOrigin(CGPoint(x: min(max(r.minX, 4), bounds.maxX - label.frame.width - 4), y: y < 4 ? r.minY + 8 : y))
         }
-        editor?.textColor = new
-        editor?.insertionPointColor = new
-        changed()
+        onSelectionChange?()
     }
 
-    func setLineWidth(_ new: CGFloat) {
-        lineWidth = min(max(new, 1), 20)
-        Settings.shared.lineWidth = lineWidth
-        if let selected { annotations[selected].width = lineWidth }
-        if editor != nil {
-            editor?.font = Annotation.font(width: lineWidth)
-            fitEditor()
-        }
-        brush.flashNumber()
-        changed()
+    func showSketch() {
+        stage.sync(draft.map { sketch.items + [$0] } ?? sketch.items, mosaic: mosaic)
+        stage.markBox(selected.map { sketch.items[$0].bounds.insetBy(dx: -4, dy: -4) })
     }
 
-    func selectAllArea() {
-        selection = bounds
-        changed()
-    }
-
-    func clearSelection() {
-        guard mode != .document else { return }
-        discardText()
-        selection = nil
-        selected = nil
-        annotations = []
-        undoStack = []
-        redoStack = []
-        changed()
-    }
-
-    func undo() {
-        finishText()
-        guard let last = undoStack.popLast() else { return }
-        redoStack.append(annotations)
-        annotations = last
-        selected = nil
-        changed()
-    }
-
-    func redo() {
-        finishText()
-        guard let next = redoStack.popLast() else { return }
-        undoStack.append(annotations)
-        annotations = next
-        selected = nil
-        changed()
-    }
-
-    private func remember() {
-        undoStack.append(annotations)
-        redoStack = []
-    }
-
-    private func changed() {
-        needsDisplay = true
-        window?.invalidateCursorRects(for: self)
+    func stateChanged() {
+        showSketch()
         updateBrush()
-        onChange?()
+        onStateChange?()
     }
 
     private func updateBrush() {
         guard tool != .move, editor == nil, let pointer, let selection, selection.contains(pointer),
-              grip(at: pointer) == false, handle(at: pointer) == nil else {
+              !isGrip(pointer), handle(at: pointer) == nil else {
             brush.isHidden = true
             return
         }
         brush.show(tool: tool, color: color, width: lineWidth, at: pointer)
     }
 
-    // MARK: Рисование
+    // MARK: Команды
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let view = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: bounds.height)
-        if let image {
-            ctx.saveGState()
-            ctx.concatenate(view)
-            ctx.draw(image, in: bounds)
-            ctx.restoreGState()
-        }
-
-        if mode != .document {
-            let shade = CGMutablePath()
-            shade.addRect(bounds)
-            if let selection { shade.addRect(selection) }
-            ctx.addPath(shade)
-            ctx.setFillColor(CGColor(gray: 1, alpha: 0.45))
-            ctx.fillPath(using: .evenOdd)
-        }
-
-        if let selection, let image {
-            ctx.saveGState()
-            ctx.clip(to: selection)
-            for a in annotations { a.draw(in: ctx, base: image, baseScale: imageScale) }
-            draft?.draw(in: ctx, base: image, baseScale: imageScale)
-            ctx.restoreGState()
-        }
-        if let selected { drawFrame(annotations[selected].bounds.insetBy(dx: -4, dy: -4), in: ctx) }
-        if mode != .document {
-            if let selection {
-                drawBorder(selection, in: ctx)
-                if mode == .edit, !isSelecting { drawHandles(selection, in: ctx) }
-                drawLabel(selection)
-            } else {
-                drawHint()
-            }
-        }
+    func setTool(_ new: Tool) {
+        finishText()
+        tool = new
+        if new != .move { selected = nil }
+        stateChanged()
     }
 
-    /// Чёрно-белый пунктир: виден и на светлом, и на тёмном фоне.
-    private func drawBorder(_ rect: CGRect, in ctx: CGContext) {
-        ctx.saveGState()
-        ctx.setLineWidth(1)
-        ctx.setStrokeColor(CGColor(gray: 0, alpha: 1))
-        ctx.stroke(rect)
-        ctx.setStrokeColor(CGColor(gray: 1, alpha: 1))
-        ctx.setLineDash(phase: 0, lengths: [4, 4])
-        ctx.stroke(rect)
-        ctx.restoreGState()
+    func setColor(_ new: NSColor) {
+        color = new
+        if let selected { sketch.edit { $0[selected].color = new } }
+        editor?.textColor = new
+        editor?.insertionPointColor = new
+        stateChanged()
     }
 
-    private func drawFrame(_ rect: CGRect, in ctx: CGContext) {
-        ctx.saveGState()
-        ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
-        ctx.setLineWidth(1.5)
-        ctx.setLineDash(phase: 0, lengths: [4, 3])
-        ctx.stroke(rect)
-        ctx.restoreGState()
-    }
-
-    private func drawHandles(_ rect: CGRect, in ctx: CGContext) {
-        for (_, p) in handles(rect) {
-            let r = CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)
-            ctx.setFillColor(NSColor.white.cgColor)
-            ctx.fillEllipse(in: r)
-            ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
-            ctx.setLineWidth(1.5)
-            ctx.strokeEllipse(in: r)
+    func setLineWidth(_ new: CGFloat) {
+        lineWidth = min(max(new, 1), 20)
+        Settings.shared.lineWidth = lineWidth
+        if let selected { sketch.adjust { $0[selected].width = lineWidth } }
+        if editor != nil {
+            editor?.font = Annotation.font(width: lineWidth)
+            fitEditor()
         }
+        brush.flashNumber()
+        stateChanged()
     }
 
-    /// Плашка с размером. За неё же таскают область, поэтому слева точки, как у ручки.
-    private func label(for rect: CGRect) -> (frame: CGRect, draw: (CGPoint) -> Void) {
-        let size = "\(Int((rect.width * imageScale).rounded())) × \(Int((rect.height * imageScale).rounded()))"
-        let s = pill(size, size: 12, leading: mode == .edit ? 12 : 0)
-        let y = rect.minY - s.size.height - 8
-        let origin = CGPoint(x: min(max(rect.minX, 4), bounds.maxX - s.size.width - 4), y: y < 4 ? rect.minY + 8 : y)
-        return (CGRect(origin: origin, size: s.size), s.draw)
+    /// Взять стиль существующей надписи, чтобы продолжить её править.
+    func adoptStyle(of a: Annotation) {
+        lineWidth = a.width
+        color = a.color
     }
 
-    var labelFrame: CGRect? { selection.map { label(for: $0).frame } }
+    func selectAllArea() { selection = bounds }
 
-    private func drawLabel(_ rect: CGRect) {
-        let l = label(for: rect)
-        l.draw(l.frame.origin)
-        guard mode == .edit else { return }
-        NSColor(white: 1, alpha: 0.8).setFill()
-        for col in 0..<2 {
-            for row in 0..<3 {
-                NSBezierPath(ovalIn: CGRect(x: l.frame.minX + 7 + CGFloat(col) * 5,
-                                            y: l.frame.midY - 6 + CGFloat(row) * 5, width: 2.5, height: 2.5)).fill()
-            }
+    func clearSelection() {
+        guard mode != .document else { return }
+        discardText()
+        selected = nil
+        sketch = Sketch()
+        selection = nil
+        stateChanged()
+    }
+
+    func undo() {
+        finishText()
+        guard sketch.undo() else { return }
+        selected = nil
+        stateChanged()
+    }
+
+    func redo() {
+        finishText()
+        guard sketch.redo() else { return }
+        selected = nil
+        stateChanged()
+    }
+
+    func deleteSelected() {
+        guard let i = selected else { return }
+        selected = nil
+        sketch.edit { $0.remove(at: i) }
+        stateChanged()
+    }
+
+    func nudge(_ dx: CGFloat, _ dy: CGFloat) {
+        let d = CGPoint(x: dx, y: dy)
+        if let selected {
+            sketch.edit { $0[selected].offset(by: d) }
+            stateChanged()
+        } else if mode == .edit, let r = selection {
+            selection = Selection.move(r, by: d, inside: bounds.size)
         }
     }
 
-    /// За что можно тащить область при любом инструменте: плашка размера и рамка между точками.
-    private func grip(at p: CGPoint) -> Bool {
-        guard mode == .edit, let selection else { return false }
-        if label(for: selection).frame.insetBy(dx: -3, dy: -3).contains(p) { return true }
-        let inner = min(4, min(selection.width, selection.height) / 6)
-        return selection.insetBy(dx: -6, dy: -6).contains(p) && !selection.insetBy(dx: inner, dy: inner).contains(p)
-    }
+    // MARK: Готовая картинка
 
-    private func drawHint() {
-        guard !hint.isEmpty else { return }
-        let s = pill(hint, size: 14)
-        s.draw(CGPoint(x: bounds.midX - s.size.width / 2, y: bounds.height * 0.12))
-    }
-
-    private func pill(_ text: String, size: CGFloat, leading: CGFloat = 0) -> (size: CGSize, draw: (CGPoint) -> Void) {
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium), .foregroundColor: NSColor.white]
-        let t = (text as NSString).size(withAttributes: attrs)
-        let pad = size * 0.6
-        let full = CGSize(width: t.width + pad * 2 + leading, height: t.height + pad)
-        return (full, { origin in
-            NSColor(white: 0, alpha: 0.75).setFill()
-            NSBezierPath(roundedRect: CGRect(origin: origin, size: full), xRadius: 6, yRadius: 6).fill()
-            (text as NSString).draw(at: CGPoint(x: origin.x + pad + leading, y: origin.y + pad / 2), withAttributes: attrs)
-        })
-    }
-
-    /// Готовая картинка: выбранная область с пометками, в пикселях оригинала.
+    /// Выбранная область с пометками, в пикселях оригинала.
     func render() -> CGImage? {
         finishText()
-        guard let image, let selection, let crop = croppedBase() else { return nil }
-        let s = imageScale
+        guard let image, let mosaic, let selection, let crop = croppedBase() else { return nil }
         let px = pixelRect(selection)
         let space = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil }
             ?? CGColorSpace(name: CGColorSpace.sRGB)!
@@ -292,11 +219,11 @@ final class Canvas: NSView, NSTextViewDelegate {
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
         ctx.translateBy(x: 0, y: CGFloat(crop.height))
-        ctx.scaleBy(x: s, y: -s)
-        ctx.translateBy(x: -px.minX / s, y: -px.minY / s)
+        ctx.scaleBy(x: imageScale, y: -imageScale)
+        ctx.translateBy(x: -px.minX / imageScale, y: -px.minY / imageScale)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        for a in annotations { a.draw(in: ctx, base: image, baseScale: s) }
+        sketch.items.forEach { $0.draw(in: ctx, mosaic: mosaic) }
         NSGraphicsContext.restoreGraphicsState()
         return ctx.makeImage()
     }
@@ -315,29 +242,27 @@ final class Canvas: NSView, NSTextViewDelegate {
 
     // MARK: Мышь
 
-    private func handles(_ r: CGRect) -> [(CGPoint, CGPoint)] {
-        var out: [(CGPoint, CGPoint)] = []
-        for fx in [0, 0.5, 1] as [CGFloat] {
-            for fy in [0, 0.5, 1] as [CGFloat] where !(fx == 0.5 && fy == 0.5) {
-                out.append((CGPoint(x: fx, y: fy), CGPoint(x: r.minX + r.width * fx, y: r.minY + r.height * fy)))
-            }
-        }
-        return out
+    /// Точка мыши в пределах холста, выровненная по пикселям: слои остаются чёткими.
+    private func point(_ event: NSEvent) -> CGPoint {
+        let p = convert(event.locationInWindow, from: nil)
+        func snap(_ v: CGFloat, _ limit: CGFloat) -> CGFloat { (min(max(v, 0), limit) * imageScale).rounded() / imageScale }
+        return CGPoint(x: snap(p.x, bounds.width), y: snap(p.y, bounds.height))
     }
 
-    private func handle(at p: CGPoint) -> CGPoint? {
-        guard mode == .edit, let selection else { return nil }
-        return handles(selection).first { abs($0.1.x - p.x) < 8 && abs($0.1.y - p.y) < 8 }?.0
+    private func handle(at p: CGPoint) -> Selection.Handle? {
+        mode == .edit ? selection.flatMap { Selection.handle(at: p, in: $0) } : nil
     }
 
-    private func clamp(_ p: CGPoint) -> CGPoint {
-        CGPoint(x: min(max(p.x, 0), bounds.width), y: min(max(p.y, 0), bounds.height))
+    /// За что можно тащить область при любом инструменте: плашка размера и рамка между точками.
+    private func isGrip(_ p: CGPoint) -> Bool {
+        guard mode == .edit, let selection else { return false }
+        return label.frame.insetBy(dx: -3, dy: -3).contains(p) || Selection.isBorder(p, of: selection)
     }
 
     override func mouseDown(with event: NSEvent) {
         onMouseDown?()
         window?.makeFirstResponder(self)
-        let p = clamp(convert(event.locationInWindow, from: nil))
+        let p = point(event)
         let hadEditor = editor != nil
         finishText()
 
@@ -348,23 +273,24 @@ final class Canvas: NSView, NSTextViewDelegate {
         }
         if let h = handle(at: p) {
             drag = .resize(h, area)
-            return
-        }
-        if grip(at: p) {
+        } else if isGrip(p) {
             selected = nil
             drag = .moveSelection(p, area)
             NSCursor.closedHand.set()
-            changed()
-            return
-        }
-        guard area.contains(p) else {
+            stateChanged()
+        } else if !area.contains(p) {
             // Нарисованное не теряем из-за промаха мимо области.
             if mode != .document, annotations.isEmpty, !hadEditor {
                 clearSelection()
                 drag = .select(p)
             }
-            return
+        } else {
+            press(p, in: area, hadEditor: hadEditor)
+            stateChanged()
         }
+    }
+
+    private func press(_ p: CGPoint, in area: CGRect, hadEditor: Bool) {
         switch tool {
         case .move:
             selected = annotations.lastIndex { $0.contains(p) }
@@ -375,56 +301,54 @@ final class Canvas: NSView, NSTextViewDelegate {
             }
         case .text:
             if let i = annotations.lastIndex(where: { $0.tool == .text && $0.contains(p) }) {
-                remember()
-                let old = annotations.remove(at: i)
-                lineWidth = old.width
-                color = old.color
-                beginText(at: old.points[0], text: old.text)
+                editText(i)
             } else if !hadEditor {
-                beginText(at: CGPoint(x: p.x, y: p.y - Annotation.font(width: lineWidth).pointSize / 2), text: "")
+                beginText(at: CGPoint(x: p.x, y: (p.y - Annotation.font(width: lineWidth).pointSize / 2).rounded()), text: "")
             }
         default:
             draft = Annotation(tool: tool, color: color, width: lineWidth, points: [p])
             drag = .draw
         }
-        changed()
     }
 
     override func mouseDragged(with event: NSEvent) {
-        let p = clamp(convert(event.locationInWindow, from: nil))
+        let p = point(event)
         let shift = event.modifierFlags.contains(.shift)
         pointer = p
         switch drag {
         case .none: return
         case .select(let a):
-            let r = CGRect(x: min(a.x, p.x), y: min(a.y, p.y), width: abs(a.x - p.x), height: abs(a.y - p.y))
+            let r = Selection.rect(from: a, to: p)
             if r.width > 2 && r.height > 2 { selection = r }
         case .moveSelection(let start, let r):
-            var o = CGPoint(x: r.minX + p.x - start.x, y: r.minY + p.y - start.y)
-            o.x = min(max(o.x, 0), bounds.width - r.width)
-            o.y = min(max(o.y, 0), bounds.height - r.height)
-            selection = CGRect(origin: o, size: r.size)
+            selection = Selection.move(r, by: CGPoint(x: p.x - start.x, y: p.y - start.y), inside: bounds.size)
         case .resize(let h, let r):
-            var x0 = r.minX, x1 = r.maxX, y0 = r.minY, y1 = r.maxY
-            if h.x == 0 { x0 = p.x } else if h.x == 1 { x1 = p.x }
-            if h.y == 0 { y0 = p.y } else if h.y == 1 { y1 = p.y }
-            selection = CGRect(x: min(x0, x1), y: min(y0, y1), width: max(abs(x1 - x0), 4), height: max(abs(y1 - y0), 4))
+            selection = Selection.resize(r, by: h, to: p)
         case .draw:
-            guard var d = draft else { return }
-            if d.tool == .pen || d.tool == .marker {
-                if shift { d.points = [d.points[0], constrain(p, from: d.points[0], tool: .line)] } else { d.points.append(p) }
-            } else {
-                d.points = [d.points[0], shift ? constrain(p, from: d.points[0], tool: d.tool) : p]
-            }
-            draft = d
+            extendDraft(to: p, shift: shift)
+            showSketch()
+            updateBrush()
+            return
         case .moveAnnotation(let i, let last, let moved):
-            if !moved { remember() }
-            annotations[i].offset(by: CGPoint(x: p.x - last.x, y: p.y - last.y))
+            let d = CGPoint(x: p.x - last.x, y: p.y - last.y)
+            if moved { sketch.adjust { $0[i].offset(by: d) } } else { sketch.edit { $0[i].offset(by: d) } }
             drag = .moveAnnotation(i, p, true)
+            showSketch()
         }
-        needsDisplay = true
-        if case .draw = drag { updateBrush() } else { brush.isHidden = true }
-        onChange?()
+        brush.isHidden = true
+    }
+
+    private func extendDraft(to p: CGPoint, shift: Bool) {
+        guard var d = draft else { return }
+        draft = nil // точки карандаша дописываются на месте, без копии всего массива
+        let start = d.points[0]
+        switch d.tool {
+        case .pen, .marker:
+            if shift { d.points = [start, Selection.constrain(p, from: start, line: true)] } else { d.points.append(p) }
+        default:
+            d.points = [start, shift ? Selection.constrain(p, from: start, line: d.tool == .line || d.tool == .arrow) : p]
+        }
+        draft = d
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -432,20 +356,17 @@ final class Canvas: NSView, NSTextViewDelegate {
         drag = .none
         switch finished {
         case .select:
+            showSelection() // появляются ручки и панели
             if selection != nil, mode == .pick {
-                changed()
                 onCommand?(.picked)
                 return
             }
         case .draw:
-            if let d = draft, d.isMeaningful {
-                remember()
-                annotations.append(d)
-            }
+            if let d = draft, d.isMeaningful { sketch.edit { $0.append(d) } }
             draft = nil
         default: break
         }
-        changed()
+        stateChanged()
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -478,7 +399,7 @@ final class Canvas: NSView, NSTextViewDelegate {
             if h.y == 0.5 { return .resizeLeftRight }
             return .crosshair
         }
-        if grip(at: p) { return .openHand }
+        if isGrip(p) { return .openHand }
         guard selection.contains(p) else { return .arrow }
         switch tool {
         case .move: return mode == .document && !annotations.contains { $0.contains(p) } ? .arrow : .openHand
@@ -492,141 +413,5 @@ final class Canvas: NSView, NSTextViewDelegate {
         if mode == .document, !event.modifierFlags.contains(.option) { return super.scrollWheel(with: event) }
         guard mode != .pick, selection != nil, event.scrollingDeltaY != 0 else { return }
         setLineWidth(lineWidth + (event.scrollingDeltaY > 0 ? 1 : -1) * (event.hasPreciseScrollingDeltas ? 0.25 : 1))
-    }
-
-    /// Shift: ровный квадрат или круг, линия под углом, кратным 45°.
-    private func constrain(_ p: CGPoint, from a: CGPoint, tool: Tool) -> CGPoint {
-        let dx = p.x - a.x, dy = p.y - a.y
-        if tool == .line || tool == .arrow {
-            let step = CGFloat.pi / 4
-            let angle = (atan2(dy, dx) / step).rounded() * step
-            let length = hypot(dx, dy)
-            return CGPoint(x: a.x + cos(angle) * length, y: a.y + sin(angle) * length)
-        }
-        let side = max(abs(dx), abs(dy))
-        return CGPoint(x: a.x + (dx < 0 ? -side : side), y: a.y + (dy < 0 ? -side : side))
-    }
-
-    // MARK: Текст
-
-    private func beginText(at p: CGPoint, text: String) {
-        let view = NSTextView(frame: CGRect(origin: p, size: CGSize(width: 40, height: 20)))
-        view.isRichText = false
-        view.drawsBackground = false
-        view.textContainerInset = .zero
-        view.textContainer?.lineFragmentPadding = 0
-        view.textContainer?.widthTracksTextView = false
-        view.textContainer?.size = CGSize(width: 10000, height: 10000)
-        view.isAutomaticSpellingCorrectionEnabled = false
-        view.isAutomaticQuoteSubstitutionEnabled = false
-        view.isAutomaticDashSubstitutionEnabled = false
-        view.allowsUndo = true
-        view.font = Annotation.font(width: lineWidth)
-        view.textColor = color
-        view.insertionPointColor = color
-        view.string = text
-        view.delegate = self
-        view.wantsLayer = true
-        view.layer?.borderColor = NSColor.controlAccentColor.cgColor
-        view.layer?.borderWidth = 1
-        addSubview(view)
-        editor = view
-        fitEditor()
-        window?.makeFirstResponder(view)
-    }
-
-    func textDidChange(_ notification: Notification) { fitEditor() }
-
-    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
-        finishText()
-        return true
-    }
-
-    private func fitEditor() {
-        guard let editor else { return }
-        let a = Annotation(tool: .text, color: color, width: lineWidth, points: [editor.frame.origin],
-                           text: editor.string.hasSuffix("\n") || editor.string.isEmpty ? editor.string + " " : editor.string)
-        editor.setFrameSize(CGSize(width: a.bounds.width + 12, height: a.bounds.height))
-    }
-
-    private func finishText() {
-        guard let view = editor else { return }
-        editor = nil
-        let a = Annotation(tool: .text, color: color, width: lineWidth, points: [view.frame.origin], text: view.string)
-        view.removeFromSuperview()
-        if a.isMeaningful {
-            remember()
-            annotations.append(a)
-        }
-        window?.makeFirstResponder(self)
-        changed()
-    }
-
-    private func discardText() {
-        editor?.removeFromSuperview()
-        editor = nil
-    }
-
-    // MARK: Клавиатура
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        guard flags.contains(.command), !flags.contains(.option), !flags.contains(.control) else { return false }
-        let shift = flags.contains(.shift)
-        if let editor {
-            // Своего меню «Правка» у приложения нет, поэтому правку текста передаём сами.
-            switch Int(event.keyCode) {
-            case kVK_ANSI_V: editor.pasteAsPlainText(nil); return true
-            case kVK_ANSI_X: editor.cut(nil); return true
-            case kVK_ANSI_A: editor.selectAll(nil); return true
-            case kVK_ANSI_Z: shift ? editor.undoManager?.redo() : editor.undoManager?.undo(); return true
-            case kVK_ANSI_C where editor.selectedRange().length > 0: editor.copy(nil); return true
-            default: break
-            }
-        }
-        switch Int(event.keyCode) {
-        case kVK_ANSI_C where selection != nil: onCommand?(.copy)
-        case kVK_ANSI_S where selection != nil: onCommand?(shift ? .saveAs : .save)
-        case kVK_ANSI_Z: shift ? redo() : undo()
-        case kVK_ANSI_A where mode == .edit: selectAllArea()
-        case kVK_ANSI_W: onCommand?(.cancel)
-        default: return false
-        }
-        return true
-    }
-
-    override func keyDown(with event: NSEvent) {
-        let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
-        switch Int(event.keyCode) {
-        case kVK_Escape: onCommand?(.cancel)
-        case kVK_Return, kVK_ANSI_KeypadEnter:
-            if selection != nil, mode != .pick { onCommand?(.copy) }
-        case kVK_Delete, kVK_ForwardDelete:
-            guard let i = selected else { return }
-            remember()
-            selected = nil
-            annotations.remove(at: i)
-            changed()
-        case kVK_LeftArrow: nudge(-step, 0)
-        case kVK_RightArrow: nudge(step, 0)
-        case kVK_UpArrow: nudge(0, -step)
-        case kVK_DownArrow: nudge(0, step)
-        default:
-            if selection != nil, mode != .pick, let t = Tool.allCases.first(where: { $0.keyCode == event.keyCode }) {
-                setTool(t)
-            }
-        }
-    }
-
-    private func nudge(_ dx: CGFloat, _ dy: CGFloat) {
-        if let selected {
-            remember()
-            annotations[selected].offset(by: CGPoint(x: dx, y: dy))
-        } else if mode == .edit, let r = selection {
-            selection = CGRect(x: min(max(r.minX + dx, 0), bounds.width - r.width),
-                               y: min(max(r.minY + dy, 0), bounds.height - r.height), width: r.width, height: r.height)
-        }
-        changed()
     }
 }
